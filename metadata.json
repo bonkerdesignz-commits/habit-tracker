@@ -1,0 +1,6 @@
+{
+  "name": "FOCUSLOCK",
+  "description": "A complete personal productivity, discipline, study, exercise, and life management operating system.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
