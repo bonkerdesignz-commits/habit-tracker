@@ -2,14 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   autoScheduleTasks,
+  calculateAnalyticsSummary,
   calculateDailyProgress,
   calculateHabitStreaks,
   calculateTimerElapsedSeconds,
+  calculateTimerPausedSeconds,
   calculateWeeklyOverview,
   evaluateFocusLockStatus,
+  evaluateTaskVerification,
+  getMonthGridDates,
+  getSubtaskProgress,
   getWeekDates,
+  isHabitScheduledOnDate,
+  isSupportedEvidenceMime,
+  transitionPomodoroPhase,
 } from './logic';
 import type {
+  ActiveTimerState,
+  EvidenceFile,
   ExerciseSession,
   FocusLockConfig,
   Habit,
@@ -34,8 +44,11 @@ const baseTask = (overrides: Partial<Task>): Task => ({
   notes: '',
   verificationType: 'manual',
   requiresPhoto: false,
+  requiresScreenshot: false,
   requiresTimer: false,
   requiredTimerMinutes: 0,
+  requiresReflection: false,
+  verificationStatus: 'not_started',
   isRequired: true,
   requireForFocusUnlock: true,
   state: 'not_started',
@@ -202,3 +215,250 @@ test('evaluateFocusLockStatus unlocks automatically when required missions compl
   assert.equal(unlocked.requirementsSatisfied, true);
   assert.equal(unlocked.statusLabel, 'Unlocked');
 });
+
+test('evaluateTaskVerification enforces multi-requirement rules across multiple sessions and evidence', () => {
+  const task = baseTask({
+    id: 'multi-1',
+    requiresPhoto: true,
+    requiresTimer: true,
+    requiredTimerMinutes: 30,
+    requiresReflection: true,
+    reflectionText: '',
+    state: 'not_started',
+  });
+
+  // Initial state: not_started with 3 missing requirements
+  const ev0 = evaluateTaskVerification(task, [], [], []);
+  assert.equal(ev0.status, 'not_started');
+  assert.equal(ev0.allSatisfied, false);
+  assert.equal(ev0.missingRequirements.length, 3);
+
+  // Failed upload does NOT count as valid proof
+  const failedPhoto: EvidenceFile = {
+    id: 'ev-fail',
+    userId: 'u1',
+    taskId: 'multi-1',
+    habitId: null,
+    fileUrl: '',
+    mimeType: 'image/jpeg',
+    fileName: 'bad.jpg',
+    kind: 'photo',
+    uploadStatus: 'failed',
+    aiAnalysis: null,
+    createdAt: '2026-11-28T10:00:00Z',
+  };
+  assert.equal(evaluateTaskVerification(task, [], [], [failedPhoto]).hasEvidence, false);
+
+  // Valid photo submitted while timer + reflection still missing => evidence_submitted (NOT completed!)
+  const validPhoto: EvidenceFile = {
+    ...failedPhoto,
+    id: 'ev-ok',
+    fileUrl: '/uploads/ok.jpg',
+    uploadStatus: 'uploaded',
+  };
+  const ev1 = evaluateTaskVerification(task, [], [], [validPhoto]);
+  assert.equal(ev1.status, 'evidence_submitted');
+  assert.equal(ev1.allSatisfied, false);
+  assert.equal(ev1.missingRequirements.length, 2);
+
+  // Two 15m study sessions satisfy the 30m cumulative requirement
+  const makeStudySession = (id: string, secs: number): StudySession => ({
+    id,
+    userId: 'u1',
+    subjectId: 'sub1',
+    subjectName: 'Math',
+    chapterId: null,
+    chapterTitle: '',
+    taskId: 'multi-1',
+    taskTitle: 'Task',
+    durationSeconds: secs,
+    date: '2026-11-28',
+    startedAt: '',
+    endedAt: '',
+    journalStudied: '',
+    journalCompletedChapter: '',
+    journalLearned: '',
+    journalNeedsRevision: '',
+    clientSessionKey: id,
+  });
+  const twoSessions = [makeStudySession('s1', 900), makeStudySession('s2', 900)];
+  const taskWithReflection = { ...task, reflectionText: 'Solved all 10 ODE problems.' };
+
+  const ev2 = evaluateTaskVerification(taskWithReflection, twoSessions, [], [validPhoto]);
+  assert.equal(ev2.timerLoggedSeconds, 1800);
+  assert.equal(ev2.timerSatisfied, true);
+  assert.equal(ev2.allSatisfied, true);
+  assert.equal(ev2.status, 'requirements_satisfied');
+
+  const evDone = evaluateTaskVerification(
+    { ...taskWithReflection, state: 'completed' },
+    twoSessions,
+    [],
+    [validPhoto]
+  );
+  assert.equal(evDone.status, 'completed');
+});
+
+test('calculateTimerPausedSeconds and Pomodoro phase transition exclude break/paused time', () => {
+  const pausedSecs = calculateTimerPausedSeconds(
+    { status: 'paused', accumulatedPausedMs: 30_000, pausedAtMs: 1_000_000 },
+    1_045_000
+  );
+  assert.equal(pausedSecs, 75);
+
+  const pomoFocus: ActiveTimerState = {
+    id: 'p1',
+    kind: 'pomodoro',
+    status: 'running',
+    startedAtMs: 1_000_000,
+    accumulatedActiveMs: 1_500_000,
+    accumulatedPausedMs: 0,
+    pausedAtMs: null,
+    lastResumedAtMs: 1_000_000,
+    targetSeconds: 1500,
+    focusSeconds: 1500,
+    breakSeconds: 300,
+    phase: 'focus',
+    autoTransition: true,
+    completedFocusCycles: 0,
+    subjectId: null,
+    subjectName: '',
+    chapterId: null,
+    chapterTitle: '',
+    taskId: null,
+    taskTitle: 'Deep Work',
+    exerciseCategory: '',
+    intensity: 'moderate',
+    pomodoroMode: '25/5',
+  };
+
+  const toBreak = transitionPomodoroPhase(pomoFocus, 1_000_000);
+  assert.equal(toBreak.completedFocusSeconds, 1500);
+  assert.equal(toBreak.nextTimer.phase, 'break');
+  assert.equal(toBreak.nextTimer.targetSeconds, 300);
+  assert.equal(toBreak.nextTimer.completedFocusCycles, 1);
+
+  const backToFocus = transitionPomodoroPhase(toBreak.nextTimer, 1_300_000);
+  assert.equal(backToFocus.completedFocusSeconds, 0);
+  assert.equal(backToFocus.nextTimer.phase, 'focus');
+  assert.equal(backToFocus.nextTimer.targetSeconds, 1500);
+});
+
+test('isSupportedEvidenceMime accepts JPG/JPEG/PNG/WebP only', () => {
+  assert.equal(isSupportedEvidenceMime('image/jpeg'), true);
+  assert.equal(isSupportedEvidenceMime('image/jpg'), true);
+  assert.equal(isSupportedEvidenceMime('image/png'), true);
+  assert.equal(isSupportedEvidenceMime('image/webp'), true);
+  assert.equal(isSupportedEvidenceMime('image/svg+xml'), false);
+  assert.equal(isSupportedEvidenceMime('application/pdf'), false);
+});
+
+test('getSubtaskProgress and isHabitScheduledOnDate handle bounds accurately', () => {
+  const sub = getSubtaskProgress({
+    subtasks: [
+      { id: '1', title: 'Step 1', completed: true },
+      { id: '2', title: 'Step 2', completed: false },
+      { id: '3', title: 'Step 3', completed: true },
+    ],
+  });
+  assert.deepEqual(sub, { completed: 2, total: 3, pct: 67 });
+
+  const boundedHabit: Habit = {
+    id: 'hb1',
+    userId: 'u1',
+    name: 'Bounded Habit',
+    category: 'Study',
+    recurrence: 'daily',
+    weekdays: [0, 1, 2, 3, 4, 5, 6],
+    verificationType: 'manual',
+    targetPerWeek: 7,
+    startDate: '2026-11-10',
+    endDate: '2026-11-20',
+    createdAt: '2026-11-01T00:00:00Z',
+  };
+  assert.equal(isHabitScheduledOnDate(boundedHabit, '2026-11-09'), false);
+  assert.equal(isHabitScheduledOnDate(boundedHabit, '2026-11-15'), true);
+  assert.equal(isHabitScheduledOnDate(boundedHabit, '2026-11-21'), false);
+});
+
+test('getMonthGridDates returns aligned calendar cells and calculateAnalyticsSummary computes timeframe breakdowns', () => {
+  const cells = getMonthGridDates('2026-11', 'monday');
+  assert.equal(cells.length % 7, 0);
+  assert.equal(cells.filter((c) => c.inMonth).length, 30);
+
+  const summary = calculateAnalyticsSummary(
+    {
+      studySessions: [
+        {
+          id: 'ss1',
+          userId: 'u1',
+          subjectId: 's1',
+          subjectName: 'Mathematics',
+          chapterId: null,
+          chapterTitle: '',
+          taskId: null,
+          taskTitle: '',
+          durationSeconds: 3600,
+          date: '2026-11-28',
+          startedAt: '',
+          endedAt: '',
+          journalStudied: '',
+          journalCompletedChapter: '',
+          journalLearned: '',
+          journalNeedsRevision: '',
+          clientSessionKey: 'k1',
+        },
+        {
+          id: 'ss2',
+          userId: 'u1',
+          subjectId: 's2',
+          subjectName: 'Biology',
+          chapterId: null,
+          chapterTitle: '',
+          taskId: null,
+          taskTitle: '',
+          durationSeconds: 1800,
+          date: '2026-10-01', // outside 7d
+          startedAt: '',
+          endedAt: '',
+          journalStudied: '',
+          journalCompletedChapter: '',
+          journalLearned: '',
+          journalNeedsRevision: '',
+          clientSessionKey: 'k2',
+        },
+      ],
+      exerciseSessions: [
+        {
+          id: 'es1',
+          userId: 'u1',
+          category: 'Running',
+          durationSeconds: 1800,
+          date: '2026-11-27',
+          startedAt: '',
+          endedAt: '',
+          notes: '',
+          intensity: 'moderate',
+          clientSessionKey: 'e1',
+        },
+      ],
+      focusSessions: [],
+      tasks: [
+        baseTask({ id: 't1', scheduledDate: '2026-11-28', estimatedMinutes: 60, state: 'completed' }),
+        baseTask({ id: 't2', scheduledDate: '2026-11-27', estimatedMinutes: 30, state: 'skipped' }),
+      ],
+    },
+    '7d',
+    '',
+    '',
+    '2026-11-28'
+  );
+  assert.equal(summary.dayCount, 7);
+  assert.equal(summary.totalStudyMinutes, 60);
+  assert.equal(summary.totalExerciseMinutes, 30);
+  assert.equal(summary.totalPlannedMinutes, 60); // excludes skipped task
+  assert.equal(summary.totalActualMinutes, 90);
+  assert.equal(summary.subjectBreakdown.length, 1);
+  assert.equal(summary.subjectBreakdown[0].subjectName, 'Mathematics');
+});
+

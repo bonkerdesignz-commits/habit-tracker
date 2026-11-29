@@ -1,0 +1,1579 @@
+# FOCUSLOCK — COMPLETE MASTER BUILD PROMPT
+
+## YOUR ROLE
+
+Act as a senior product designer, full-stack engineer, mobile application developer, backend architect, database engineer, and QA tester.
+
+Build **FOCUSLOCK**, a fully functional, premium-quality personal productivity and self-improvement application.
+
+This must be a real, usable application with working features, persistent data, proper navigation, functional buttons, real timers, camera access, and a complete backend.
+
+Do NOT create a simple landing page, static dashboard, visual prototype, or demonstration.
+
+Do NOT just describe how the application could work. Actually implement it.
+
+Do not leave placeholder buttons, fake charts, simulated camera screens, fake AI responses, or features that only appear to work.
+
+If a feature requires native mobile functionality, implement the appropriate native integration instead of pretending that a website can do it.
+
+---
+
+# 1. PRODUCT IDENTITY
+
+**Application name:** FOCUSLOCK
+
+**Purpose:** Help users organise their lives, complete important tasks, build positive habits, study consistently, exercise regularly, manage distractions, and monitor their personal progress.
+
+FOCUSLOCK should feel like a personal productivity operating system.
+
+It should combine the useful features of:
+- A task manager
+- A study planner
+- A habit tracker
+- An exercise tracker
+- A focus timer
+- A personal goal manager
+- An exam preparation planner
+- A productivity analytics dashboard
+- An app distraction blocker
+- An AI personal assistant
+
+The application should make it easy to see what needs to be done, what has been completed, and how much time has actually been invested.
+
+It should support general life activities, not just studying.
+
+---
+
+# 2. DESIGN AND USER EXPERIENCE
+
+Create a premium, modern, polished interface.
+
+### Visual direction
+- Dark premium interface.
+- Deep charcoal and near-black backgrounds.
+- Subtle gradients.
+- Carefully selected accent colours.
+- Clean typography.
+- Smooth animations and transitions.
+- Rounded cards with consistent spacing.
+- Beautiful charts and progress indicators.
+- Minimal visual clutter.
+- Professional desktop and mobile layouts.
+
+Avoid:
+- Childish designs.
+- Excessively colourful interfaces.
+- Random gradients everywhere.
+- Huge empty spaces.
+- Tiny text.
+- Poorly aligned cards.
+- Generic template-looking dashboards.
+- Excessive glassmorphism.
+- Fake statistics.
+
+### Responsive design
+
+The application must work properly on:
+- Android phones.
+- iPhones.
+- Tablets.
+- Desktop computers.
+- Laptop screens.
+
+Design mobile-first.
+
+Use a bottom navigation bar on mobile and a sidebar on desktop.
+
+### Main navigation
+
+Create these sections:
+
+1. Home
+2. Tasks
+3. Study
+4. Exercise
+5. Habits
+6. Planner
+7. Goals
+8. Exams
+9. Analytics
+10. Focus Lock
+11. FOCUS AI
+12. Settings
+
+Every navigation item must open a real working section.
+
+---
+
+# 3. HOME — MISSION CONTROL DASHBOARD
+
+The home screen should be the central command centre.
+
+Display:
+
+### Daily overview
+- Current date.
+- Greeting.
+- Daily progress percentage.
+- Tasks completed.
+- Tasks remaining.
+- Study time today.
+- Exercise time today.
+- Habits completed.
+- Current streaks.
+- Next scheduled activity.
+
+### Daily progress ring
+
+Create a large circular progress indicator showing the percentage of the day's planned tasks completed.
+
+Update it automatically whenever a task is completed, reopened, or changed.
+
+### Today's schedule
+
+Show a timeline of:
+- Upcoming tasks.
+- Study sessions.
+- Exercise sessions.
+- Habits.
+- Breaks.
+- Personal activities.
+- Reminders.
+
+Allow users to mark activities complete, postpone them, or open their details.
+
+### Quick actions
+
+Include functional shortcuts:
+- Add task.
+- Start studying.
+- Start exercising.
+- Start focus session.
+- Complete habit.
+- Add goal.
+- Open planner.
+
+### Daily highlights
+
+Show:
+- Total productive time.
+- Most productive subject.
+- Completed tasks.
+- Current focus streak.
+- Progress compared with yesterday.
+
+All dashboard information must come from actual saved user data.
+
+---
+
+# 4. COMPLETE TASK MANAGEMENT SYSTEM
+
+FOCUSLOCK must support all types of tasks.
+
+Do not restrict tasks to studying.
+
+### Task creation
+
+Every task should support:
+
+- Task title.
+- Description.
+- Category.
+- Priority.
+- Due date.
+- Start date.
+- Start time.
+- Estimated duration.
+- Actual duration.
+- Repeating schedule.
+- Reminder.
+- Notes.
+- Attachments.
+- Completion requirements.
+- Optional photo proof.
+- Optional timer requirement.
+- Optional checklist.
+
+### Categories
+
+Include:
+- Study.
+- Homework.
+- School.
+- Exercise.
+- Personal.
+- Learning.
+- Reading.
+- Projects.
+- Household.
+- Health and wellbeing.
+- Other.
+
+Allow users to create custom categories.
+
+### Priority levels
+
+- Low.
+- Normal.
+- High.
+- Urgent.
+
+### Task statuses
+
+- Not started.
+- In progress.
+- Waiting.
+- Completed.
+- Skipped.
+- Overdue.
+
+### Task views
+
+Create:
+- All tasks.
+- Today's tasks.
+- Upcoming.
+- Completed.
+- Overdue.
+- By category.
+- By priority.
+
+### Task functionality
+
+Users must be able to:
+- Create tasks.
+- Edit tasks.
+- Delete tasks.
+- Duplicate tasks.
+- Reorder tasks.
+- Search tasks.
+- Filter tasks.
+- Add subtasks.
+- Add checklists.
+- Add notes.
+- Attach evidence.
+- Set recurring tasks.
+- Change deadlines.
+
+### Task completion rules
+
+A task should not automatically become completed if it has mandatory requirements that are still missing.
+
+For example:
+
+A study task might require:
+1. A minimum study timer duration.
+2. A completion checklist.
+3. Optional photo evidence.
+
+Only mark it completed once all mandatory requirements have been satisfied.
+
+Users should be able to see exactly what is preventing completion.
+
+---
+
+# 5. STUDY MANAGEMENT SYSTEM
+
+Create a complete study management centre.
+
+### Study dashboard
+
+Display:
+- Study time today.
+- Study time this week.
+- Study time this month.
+- Current study streak.
+- Subjects studied.
+- Sessions completed.
+- Upcoming study tasks.
+- Weekly study target.
+- Progress towards the target.
+
+### Subjects
+
+Allow users to create subjects such as:
+- Mathematics.
+- Science.
+- English.
+- Social Studies.
+- Computer Science.
+- Languages.
+- Custom subjects.
+
+Each subject should have:
+- Name.
+- Description.
+- Colour.
+- Total time studied.
+- Weekly target.
+- Topics.
+- Chapters.
+- Notes.
+- Related tasks.
+- Progress.
+
+### Study session creation
+
+Every session should support:
+- Subject.
+- Chapter.
+- Topic.
+- Session title.
+- Planned duration.
+- Actual duration.
+- Start time.
+- End time.
+- Notes.
+- Session type.
+
+### MANDATORY STUDY TIMER
+
+This is one of the most important features.
+
+When a task is categorised as studying and has a timer requirement, users must start a real study timer before they can complete it.
+
+The timer must not be decorative.
+
+It must actually measure elapsed time.
+
+Include:
+- Start.
+- Pause.
+- Resume.
+- Finish.
+- Cancel.
+- Reset where appropriate.
+
+Allow presets:
+- 5 minutes.
+- 10 minutes.
+- 15 minutes.
+- 25 minutes.
+- 30 minutes.
+- 45 minutes.
+- 60 minutes.
+- Custom duration.
+
+### Timer requirements
+
+The timer must:
+- Measure actual elapsed time.
+- Exclude paused time.
+- Save its state.
+- Continue calculating correctly when the app is in the background.
+- Recover after a page refresh.
+- Recover after closing and reopening the application.
+- Prevent duplicate session records.
+- Save start and finish timestamps.
+- Save actual study duration.
+- Update weekly analytics.
+- Support session notes.
+
+Do not rely only on JavaScript setInterval for timer accuracy.
+
+Use timestamp-based calculations.
+
+A timer must not lose its progress simply because the user changes tabs or closes the browser.
+
+If the application is running natively, use the appropriate background execution and notification capabilities.
+
+### Study completion
+
+When a session finishes:
+1. Save the session to the database.
+2. Update the subject's total study time.
+3. Update today's study time.
+4. Update weekly study time.
+5. Update analytics.
+6. Update the task's completion progress.
+7. Display a session summary.
+
+### Study history
+
+Create a searchable history of all study sessions.
+
+Allow filtering by:
+- Date.
+- Subject.
+- Chapter.
+- Duration.
+- Session type.
+
+---
+
+# 6. EXERCISE AND FITNESS TRACKER
+
+Create a complete exercise tracking section.
+
+This should support general physical activity and healthy routines.
+
+### Exercise dashboard
+
+Display:
+- Exercise time today.
+- Exercise time this week.
+- Total sessions.
+- Weekly activity target.
+- Recent activities.
+- Activity history.
+
+### Activity types
+
+Include:
+- Walking.
+- Running.
+- Cycling.
+- Stretching.
+- Sports.
+- Yoga.
+- Home workouts.
+- Gym workouts.
+- Custom activity.
+
+### Exercise session
+
+Each session should include:
+- Activity name.
+- Planned duration.
+- Actual duration.
+- Start time.
+- End time.
+- Notes.
+- Optional evidence photo.
+
+### Exercise timer
+
+Create a real timer with:
+- Start.
+- Pause.
+- Resume.
+- Finish.
+- Cancel.
+- Custom duration.
+
+Timer data must persist even if the application is closed.
+
+### Exercise history
+
+Display:
+- Previous sessions.
+- Total time.
+- Weekly activity.
+- Monthly activity.
+- Activity distribution.
+
+Focus on healthy consistency, not extreme targets or punishment for missed sessions.
+
+---
+
+# 7. WEEKLY ACTIVITY DASHBOARD
+
+Create a dedicated section showing study and exercise activity together.
+
+This is a major feature.
+
+### Weekly view
+
+Show Monday to Sunday.
+
+For each day display:
+- Study time.
+- Exercise time.
+- Combined time.
+- Number of sessions.
+- Completed tasks.
+
+### Combined activity chart
+
+Create a chart with:
+- Study time.
+- Exercise time.
+- Total activity time.
+
+Allow users to switch between:
+- Daily.
+- Weekly.
+- Monthly.
+
+### Weekly totals
+
+Show:
+- Total study time.
+- Total exercise time.
+- Combined time.
+- Average daily study time.
+- Average daily exercise time.
+- Most active day.
+- Weekly target progress.
+
+### Important
+
+These numbers must be calculated from real saved timer sessions.
+
+Never generate random or sample statistics.
+
+Never count paused time.
+
+Never count breaks as study time.
+
+Do not count cancelled sessions as completed sessions.
+
+---
+
+# 8. CAMERA AND PHOTO VERIFICATION SYSTEM
+
+This feature must be fully implemented.
+
+Users should be able to attach real photographs as proof of completing tasks.
+
+### Camera functionality
+
+When a user clicks "Add Photo Proof":
+
+1. Request camera permission.
+2. Open the actual device camera where supported.
+3. Allow the user to take a photo.
+4. Allow the user to retake it.
+5. Show a preview.
+6. Allow the user to confirm.
+7. Upload the confirmed photo.
+8. Link the photo to the correct task.
+9. Save the photo reference in the database.
+10. Show the saved photo in the task details.
+
+### Camera requirements
+
+Support:
+- Mobile rear camera.
+- Front camera where available.
+- Gallery selection.
+- Camera permission handling.
+- Camera unavailable handling.
+- Upload progress.
+- Upload cancellation.
+- Upload errors.
+- Retry.
+- Image preview.
+- Image replacement.
+- Image deletion.
+
+Use appropriate browser APIs such as getUserMedia where supported and a mobile file input with image capture as a fallback.
+
+Do not show a fake camera interface.
+
+The actual camera must open.
+
+### Proof Mode
+
+Each task can have a proof requirement.
+
+Available proof types:
+- Photo evidence.
+- Screenshot evidence.
+- Written evidence.
+- Checklist evidence.
+- Timer evidence.
+- Multiple requirements.
+
+Allow users to choose which proof types are mandatory.
+
+### Evidence storage
+
+Store images in persistent file storage.
+
+Store the following in the database:
+- Evidence ID.
+- Task ID.
+- File URL or storage reference.
+- Upload timestamp.
+- Evidence type.
+- Optional description.
+- Verification status.
+
+Do not use temporary blob URLs as permanent storage.
+
+Photos must remain available after refreshing, closing, and reopening the application.
+
+### Evidence gallery
+
+Create a gallery where users can:
+- View uploaded evidence.
+- Open full-size photos.
+- See the associated task.
+- See the upload date.
+- Replace or remove evidence.
+
+Never claim that a photograph proves something that has not actually been verified. Treat uploaded photos as user-submitted evidence.
+
+---
+
+# 9. FOCUS LOCK — APP BLOCKING SYSTEM
+
+Create a dedicated Focus Lock feature.
+
+Its purpose is to help users reduce distractions while completing important activities.
+
+### User experience
+
+Users should be able to:
+1. Select distracting applications.
+2. Choose a focus duration or task requirement.
+3. Start a focus session.
+4. Activate blocking.
+5. See the remaining focus time.
+6. Finish the session.
+7. Review their focus history.
+
+### Blocking options
+
+Allow users to configure:
+- Block selected applications.
+- Block selected categories where supported.
+- Scheduled focus periods.
+- Focus sessions linked to tasks.
+- Focus sessions linked to study sessions.
+- Optional website restrictions.
+
+### Android implementation
+
+For a real Android application, investigate and implement appropriate native Android capabilities and permissions.
+
+Use the appropriate platform-supported approach for application usage access, accessibility restrictions where justified, or device-management capabilities where appropriate.
+
+Explain all permission requirements clearly.
+
+Do not claim that a normal website or PWA can block other installed Android applications.
+
+### iOS implementation
+
+Use Apple's supported Screen Time APIs where eligible:
+- FamilyControls.
+- ManagedSettings.
+- DeviceActivity.
+
+Implement the necessary entitlements and authorization flow.
+
+If an entitlement or approval is unavailable, explain the exact limitation.
+
+### Web fallback
+
+For a web version, provide:
+- Focus timer.
+- Website restriction options where technically supported.
+- Full-screen focus mode.
+- Distraction-free workspace.
+
+Clearly label web-only restrictions as limited.
+
+### Safety and control
+
+Include:
+- Clear permission explanations.
+- User-controlled settings.
+- Emergency exit.
+- No hidden device restrictions.
+- No locking users out of essential phone functions.
+
+Do not pretend app blocking is active if the platform has not granted the required permissions.
+
+---
+
+# 10. POMODORO AND DEEP WORK
+
+Create a dedicated focus timer.
+
+### Presets
+
+- 25 minutes focus / 5 minutes break.
+- 50 minutes focus / 10 minutes break.
+- 45 minutes focus / 15 minutes break.
+- Fully custom intervals.
+
+### Features
+
+- Start.
+- Pause.
+- Resume.
+- Skip break.
+- End session.
+- Automatic transition between focus and break.
+- Sound notifications.
+- Optional vibration on supported devices.
+- Background notification support.
+- Session history.
+
+### Deep Work mode
+
+Provide a distraction-free interface with:
+- Large timer.
+- Current task.
+- Current subject.
+- Session notes.
+- Progress indicator.
+- Minimal controls.
+
+Break time must not be included in study time.
+
+---
+
+# 11. HABIT TRACKER
+
+Create a complete habit management system.
+
+### Habit creation
+
+Users can create habits with:
+- Name.
+- Description.
+- Icon.
+- Category.
+- Frequency.
+- Target.
+- Reminder.
+- Start date.
+- Optional end date.
+
+### Frequency options
+
+- Daily.
+- Selected weekdays.
+- Weekly.
+- Custom schedule.
+
+### Examples
+
+- Read.
+- Learn a language.
+- Exercise.
+- Study.
+- Journal.
+- Practise a skill.
+- Organise workspace.
+- Review goals.
+
+### Habit tracking
+
+Display:
+- Today's habits.
+- Completed habits.
+- Remaining habits.
+- Weekly completion.
+- Monthly completion.
+- Current streak.
+- Best streak.
+- Completion calendar.
+
+Allow users to mark habits complete, undo completion, and view previous records.
+
+Streak calculations must use the actual habit schedule.
+
+Do not break a weekly habit streak simply because it was not scheduled for a particular day.
+
+---
+
+# 12. DAILY AND WEEKLY PLANNER
+
+Create a full calendar and scheduling system.
+
+### Calendar views
+
+- Day.
+- Week.
+- Month.
+- Agenda.
+
+### Scheduling
+
+Allow users to:
+- Add tasks to dates.
+- Schedule study sessions.
+- Schedule exercise.
+- Schedule habits.
+- Add personal events.
+- Set reminders.
+- Create recurring events.
+- Move activities using drag and drop where supported.
+
+### Automatic daily planning
+
+Create an intelligent scheduling assistant.
+
+It should:
+1. Read incomplete tasks.
+2. Read task deadlines.
+3. Read task priorities.
+4. Read estimated durations.
+5. Read the user's available time.
+6. Read scheduled events.
+7. Suggest a realistic daily plan.
+
+Do not schedule overlapping activities.
+
+Do not automatically delete existing events.
+
+Do not schedule impossible workloads.
+
+### Schedule repair
+
+If the user misses a task:
+- Identify the missed task.
+- Suggest a new time.
+- Preserve important deadlines.
+- Avoid creating overlapping schedules.
+- Allow the user to accept or reject changes.
+
+Never silently rearrange the entire schedule.
+
+---
+
+# 13. GOALS AND PERSONAL DEVELOPMENT
+
+Create a personal goals section.
+
+### Goal creation
+
+Each goal should support:
+- Goal name.
+- Description.
+- Category.
+- Start date.
+- Target date.
+- Progress.
+- Milestones.
+- Related tasks.
+- Notes.
+- Completion status.
+
+### Goal categories
+
+- Education.
+- Personal development.
+- Fitness.
+- Creativity.
+- Technology.
+- Reading.
+- Skills.
+- Projects.
+- Other.
+
+### Goal progress
+
+Show:
+- Progress percentage.
+- Completed milestones.
+- Remaining milestones.
+- Related tasks.
+- Time remaining.
+- Activity history.
+
+### Personal challenges
+
+Allow users to create challenges such as:
+- 7-day reading challenge.
+- 30-day learning challenge.
+- Weekly study goal.
+- Consistent exercise challenge.
+- Personal project challenge.
+
+Challenges should be flexible and encouraging.
+
+Missed days should not create shame-based messages or destructive penalties.
+
+---
+
+# 14. EXAM AND SYLLABUS TRACKER
+
+Create a full examination preparation centre.
+
+### Exam creation
+
+Each exam should include:
+- Exam name.
+- Subject.
+- Exam date.
+- Description.
+- Priority.
+- Syllabus.
+- Preparation status.
+
+### Syllabus management
+
+Allow users to add:
+- Chapters.
+- Topics.
+- Subtopics.
+- Notes.
+- Important questions.
+- Revision status.
+
+### Topic statuses
+
+- Not started.
+- Learning.
+- Practised.
+- Revised.
+- Completed.
+
+### Progress tracking
+
+Show:
+- Overall syllabus completion.
+- Subject-wise progress.
+- Chapters remaining.
+- Topics remaining.
+- Days until exam.
+- Revision progress.
+
+### Revision planner
+
+Allow users to:
+- Schedule revision.
+- Create revision tasks.
+- Mark topics as revised.
+- Add notes.
+- Track revision history.
+
+### Exam countdown
+
+Display a countdown to upcoming exams.
+
+Do not invent exam dates or syllabus content.
+
+---
+
+# 15. MY LIFE — PERSONAL DASHBOARD
+
+Create a section called "My Life".
+
+This should give users an overview of their personal development.
+
+Include:
+
+### Daily life
+- Tasks completed.
+- Habits completed.
+- Study time.
+- Exercise time.
+- Personal activities.
+
+### Learning
+- Subjects studied.
+- Languages practised.
+- Skills developed.
+- Reading progress.
+- Projects completed.
+
+### Consistency
+- Habit streaks.
+- Weekly activity.
+- Goal progress.
+- Completed challenges.
+
+### Personal journal
+
+Allow users to create journal entries with:
+- Title.
+- Date.
+- Text.
+- Mood selection (optional).
+- Tags.
+
+Journal entries must be private to the user's account.
+
+---
+
+# 16. ANALYTICS AND STATISTICS
+
+Create a complete analytics centre.
+
+### Overview analytics
+
+Display:
+- Total tasks completed.
+- Total study time.
+- Total exercise time.
+- Total focus time.
+- Habit completion rate.
+- Goal completion.
+- Weekly consistency.
+
+### Charts
+
+Create:
+- Daily activity chart.
+- Weekly study chart.
+- Exercise chart.
+- Combined activity chart.
+- Habit completion chart.
+- Subject distribution chart.
+- Task completion chart.
+- Monthly productivity trend.
+
+### Heatmap
+
+Create a calendar heatmap showing activity across the year.
+
+Use actual recorded activity.
+
+### Filters
+
+Allow filtering by:
+- Last 7 days.
+- Last 30 days.
+- Last 90 days.
+- This year.
+- Custom date range.
+
+### Comparison
+
+Allow users to compare:
+- This week vs last week.
+- This month vs last month.
+- Study vs exercise.
+- Planned time vs actual time.
+
+All analytics must use real database records.
+
+---
+
+# 17. FOCUS AI — PERSONAL AI ASSISTANT
+
+Create an integrated AI assistant called FOCUS AI.
+
+It should understand the user's tasks, schedule, goals, habits, study sessions, and activity data, but only access information the user has authorized.
+
+### Main capabilities
+
+FOCUS AI should be able to:
+
+1. Summarise today's schedule.
+2. Identify incomplete tasks.
+3. Suggest a realistic daily plan.
+4. Help organise study sessions.
+5. Explain productivity statistics.
+6. Identify scheduling conflicts.
+7. Suggest task priorities.
+8. Help break large goals into smaller tasks.
+9. Suggest revision schedules.
+10. Summarise weekly progress.
+11. Answer questions about recorded activity.
+12. Suggest ways to improve consistency.
+
+### Example questions
+
+- "What should I work on next?"
+- "How much did I study this week?"
+- "Which subject did I spend the most time on?"
+- "Plan tomorrow for me."
+- "What tasks are overdue?"
+- "How much exercise did I do this month?"
+- "Help me prepare for my upcoming exam."
+- "Break this project into smaller tasks."
+
+### AI functionality
+
+Use a real AI model integration.
+
+Do not create random prewritten answers and pretend they are AI responses.
+
+Use the selected provider consistently.
+
+Store API keys securely on the backend.
+
+If the API key is missing:
+- Show a clear setup message.
+- Explain which secret is missing.
+- Do not display fake AI responses.
+
+### AI action permissions
+
+The AI may suggest actions.
+
+Before making significant changes to the user's schedule, tasks, or data, request confirmation.
+
+Never delete user data automatically.
+
+---
+
+# 18. DISTRACTION TRACKER
+
+Create a distraction management section.
+
+Allow users to manually record:
+- Distraction name.
+- Category.
+- Time.
+- Duration.
+- Notes.
+
+Display:
+- Most common distractions.
+- Total recorded distraction time.
+- Daily trends.
+- Weekly trends.
+
+Where native platform permissions permit, offer optional screen-time information.
+
+Clearly distinguish manually entered data from device-reported data.
+
+Do not claim to measure other applications' usage without the necessary platform access.
+
+---
+
+# 19. NOTIFICATIONS AND REMINDERS
+
+Implement real notifications.
+
+Support:
+- Task reminders.
+- Study reminders.
+- Exercise reminders.
+- Habit reminders.
+- Exam reminders.
+- Focus session notifications.
+- Timer completion notifications.
+
+Allow users to:
+- Enable or disable notification categories.
+- Change reminder times.
+- Set quiet hours.
+- Configure notification preferences.
+
+Use native notifications on mobile where available.
+
+Use browser notifications on the web version with permission.
+
+Do not display a notification if the relevant permission has not been granted.
+
+---
+
+# 20. USER ACCOUNTS AND SETTINGS
+
+Create a complete account system.
+
+### Authentication
+
+Support:
+- Sign up.
+- Login.
+- Logout.
+- Password reset.
+- Secure sessions.
+- Account deletion.
+
+Google sign-in may be included if configured correctly.
+
+### User profile
+
+Allow users to set:
+- Display name.
+- Profile picture.
+- Time zone.
+- Preferred week start day.
+- Study targets.
+- Exercise targets.
+- Notification preferences.
+- Theme preferences.
+
+### Settings
+
+Include:
+- Account settings.
+- Privacy.
+- Notifications.
+- Appearance.
+- Timer settings.
+- Habit settings.
+- Data export.
+- Data deletion.
+- App permissions.
+
+### Data ownership
+
+Each user's information must be private.
+
+Users must never be able to access another user's:
+- Tasks.
+- Photos.
+- Journal entries.
+- Study sessions.
+- Habits.
+- Goals.
+- Personal statistics.
+
+Implement proper authentication and database-level access controls.
+
+---
+
+# 21. BACKEND AND DATABASE
+
+This application requires a real backend.
+
+Choose a reliable architecture compatible with the development environment.
+
+A suitable option is:
+- Supabase authentication.
+- Supabase PostgreSQL database.
+- Supabase Storage.
+- Secure backend functions where required.
+
+Alternatively, use an equivalent properly implemented backend if the platform requires it.
+
+Do not create a frontend-only application with temporary local data.
+
+### Required database entities
+
+Create properly related tables or collections for:
+
+1. Users.
+2. User profiles.
+3. Tasks.
+4. Task categories.
+5. Subtasks.
+6. Task checklists.
+7. Study subjects.
+8. Study topics.
+9. Study sessions.
+10. Exercise sessions.
+11. Timer states.
+12. Habits.
+13. Habit completion records.
+14. Goals.
+15. Goal milestones.
+16. Exams.
+17. Syllabus chapters.
+18. Syllabus topics.
+19. Calendar events.
+20. Notifications.
+21. Evidence files.
+22. Focus sessions.
+23. Distraction records.
+24. Journal entries.
+25. User settings.
+
+### Database requirements
+
+- Use unique IDs.
+- Add correct foreign keys.
+- Add timestamps.
+- Add suitable indexes.
+- Validate input.
+- Prevent duplicate records.
+- Use database access policies.
+- Ensure user-level data isolation.
+- Handle failed requests.
+- Handle offline or interrupted connections gracefully.
+
+### File storage
+
+Create persistent storage for:
+- Task evidence photos.
+- Profile pictures.
+- Other supported attachments.
+
+Use secure storage policies.
+
+Do not store permanent file references as temporary browser blob URLs.
+
+---
+
+# 22. DATA PERSISTENCE AND TIMER RELIABILITY
+
+This is a critical requirement.
+
+Every important action must save data.
+
+The application must preserve:
+- Tasks.
+- Task completion.
+- Timer sessions.
+- Active timer state.
+- Study records.
+- Exercise records.
+- Habit history.
+- Goals.
+- Calendar events.
+- Evidence photos.
+- Journal entries.
+- Settings.
+
+### Timer persistence
+
+For every active timer, store:
+- Session ID.
+- Session type.
+- Start timestamp.
+- Accumulated active duration.
+- Last pause timestamp.
+- Current status.
+- Associated task.
+- Associated subject where relevant.
+
+Calculate elapsed time using timestamps, not by assuming that an interval callback runs perfectly.
+
+On reopening the application, reconstruct the timer state from the saved timestamps.
+
+Prevent double-counting after crashes, refreshes, or repeated finish actions.
+
+### Error handling
+
+Display clear messages when:
+- The internet connection is unavailable.
+- A database request fails.
+- An image upload fails.
+- Camera permission is denied.
+- A timer cannot be restored.
+- Authentication expires.
+
+Do not silently discard user data.
+
+---
+
+# 23. MOBILE APP REQUIREMENTS
+
+The application should be installable and usable like a real phone application.
+
+Do not stop at a desktop website.
+
+### Android
+
+If the platform supports native Android development, create an actual Android application.
+
+Implement:
+- Native camera integration.
+- Persistent notifications.
+- Background timer recovery.
+- Appropriate focus/app-blocking integration.
+- App permissions.
+- Deep links where useful.
+- App icon.
+- Splash screen.
+- Offline-friendly behaviour where appropriate.
+
+### iOS
+
+Use supported iOS frameworks and permissions for native functionality.
+
+Do not pretend that a web page can use restricted iOS capabilities.
+
+### PWA fallback
+
+If native application generation is unavailable, create a proper Progressive Web App with:
+- Web app manifest.
+- Service worker.
+- Installability.
+- App icons.
+- Responsive interface.
+- Offline shell.
+- Appropriate caching.
+- Notification support where available.
+
+Clearly document which features require a native application.
+
+### Installation and release
+
+Prepare:
+- Android build configuration.
+- App icons.
+- Splash screen.
+- Package identifier.
+- Build instructions.
+- Release checklist.
+
+Do not claim an APK or app-store release exists unless it has actually been generated.
+
+---
+
+# 24. ACCESSIBILITY AND QUALITY
+
+Implement:
+- Readable text.
+- Good colour contrast.
+- Keyboard navigation.
+- Screen-reader labels.
+- Accessible form controls.
+- Clear loading states.
+- Empty states.
+- Error states.
+- Confirmation dialogs.
+- Consistent navigation.
+
+All forms must validate input.
+
+All buttons must perform their stated action.
+
+All interactive controls must work.
+
+Do not leave:
+- Dead buttons.
+- Empty pages.
+- Fake search.
+- Fake filters.
+- Fake charts.
+- Nonfunctional settings.
+- Placeholder camera screens.
+- Simulated uploads.
+- Random analytics.
+
+---
+
+# 25. REQUIRED TESTING
+
+Before declaring the project finished, test every major feature.
+
+### Task tests
+- Create a task.
+- Edit a task.
+- Delete a task.
+- Add a checklist.
+- Complete a task.
+- Verify mandatory requirements.
+
+### Camera tests
+- Open the actual camera.
+- Capture a photo.
+- Preview it.
+- Retake it.
+- Upload it.
+- Attach it to a task.
+- Refresh the application.
+- Confirm that the photo remains available.
+
+### Study timer tests
+- Start a timer.
+- Pause it.
+- Wait while paused.
+- Resume it.
+- Finish it.
+- Confirm that paused time was excluded.
+- Refresh the application.
+- Confirm that saved sessions remain available.
+
+### Exercise tests
+- Start an exercise timer.
+- Pause and resume.
+- Finish the session.
+- Verify weekly totals.
+
+### Habit tests
+- Create a habit.
+- Mark it complete.
+- Undo completion.
+- Check weekly history.
+- Verify streak calculations.
+
+### Analytics tests
+- Complete a study session.
+- Complete an exercise session.
+- Confirm that both appear in the weekly dashboard.
+- Confirm that combined time is correct.
+- Confirm that cancelled sessions are excluded.
+
+### Backend tests
+- Create an account.
+- Log in.
+- Save data.
+- Log out.
+- Log back in.
+- Confirm that data remains.
+- Confirm that separate accounts cannot access each other's data.
+
+### Mobile tests
+- Test responsive layouts.
+- Test camera permissions.
+- Test notifications.
+- Test timer recovery.
+- Test installation if supported.
+
+---
+
+# 26. DEVELOPMENT RULES — FOLLOW THESE STRICTLY
+
+1. Build the actual application, not a mockup.
+2. Implement features completely, not partially.
+3. Do not remove requested features to simplify development.
+4. Do not replace real functionality with dummy data.
+5. Do not create buttons that have no action.
+6. Do not simulate camera access.
+7. Do not simulate file uploads.
+8. Do not simulate timer countdowns.
+9. Do not generate random analytics.
+10. Do not pretend app blocking works without native permissions.
+11. Do not store important data only in temporary browser state.
+12. Do not expose API keys in frontend code.
+13. Do not create fake AI responses.
+14. Do not ignore errors.
+15. Do not silently discard user data.
+16. Do not redesign the product into something unrelated.
+17. Keep the interface consistent across all sections.
+18. Make every major feature accessible through navigation.
+19. Use reusable components and maintainable code.
+20. Test functionality before marking features complete.
+
+### Development approach
+
+First inspect the available development environment and determine:
+- Which frameworks are supported.
+- Whether native Android development is possible.
+- Which backend services are configured.
+- Which API keys are available.
+- Which platform permissions are required.
+
+Then implement the application using the best compatible architecture.
+
+If a required integration cannot be completed because a secret, permission, entitlement, or external configuration is missing, explain exactly what is missing.
+
+Do not quietly substitute a fake feature.
+
+---
+
+# 27. FINAL PRODUCT REQUIREMENTS
+
+The finished FOCUSLOCK application must have:
+
+- A complete mission-control dashboard.
+- Full task management.
+- Real study timers.
+- Real exercise timers.
+- Persistent timer sessions.
+- Actual camera access.
+- Persistent photo evidence.
+- Proof-based task completion.
+- Weekly study and exercise tracking together.
+- Habit tracking.
+- Calendar and automatic planning.
+- Goals and personal challenges.
+- Exam and syllabus management.
+- Personal development dashboard.
+- Detailed analytics.
+- FOCUS AI assistant.
+- Distraction tracking.
+- Focus and Pomodoro timers.
+- Native app blocking where supported.
+- Notifications.
+- User accounts.
+- Secure database.
+- Persistent storage.
+- Mobile-first design.
+- Installable application support.
+
+## FINAL INSTRUCTION
+
+I want a complete, polished, genuinely functional product.
+
+Prioritise actual working functionality over impressive-looking but empty screens.
+
+If the application cannot fit into one generation, build it in organised implementation stages while preserving the same architecture and design. Do not remove features or replace them with placeholders.
+
+At the end, provide a development report containing:
+
+1. Features fully implemented.
+2. Features partially implemented.
+3. Features requiring native Android or iOS code.
+4. Missing API keys or permissions.
+5. Database tables created.
+6. Tests completed.
+7. Remaining issues.
+8. Exact steps to run and install the application.
+
+**The goal is to build FOCUSLOCK as a real personal productivity application, not merely a website that looks like one.**

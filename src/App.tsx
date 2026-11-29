@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -8,6 +8,7 @@ import {
   Compass,
   Dumbbell,
   Flame,
+  GraduationCap,
   LayoutDashboard,
   Lock,
   Menu,
@@ -21,32 +22,52 @@ import {
 } from 'lucide-react';
 import type {
   ActiveTimerState,
+  CompletedSessionSummary,
   DashboardBundle,
-  ExerciseSession,
-  FocusSession,
-  Habit,
   NavSection,
-  PersonalGoal,
-  StudyTopic,
   Task,
   TaskState,
   UserSettings,
   VerificationType,
   WeeklyGoal,
 } from './types/focuslock';
-import { apiRequest, setApiSessionToken, type BundleResponse } from './services/api';
+import {
+  apiRequest,
+  setApiSessionToken,
+  syncActiveTimerToServer,
+  type BundleResponse,
+} from './services/api';
 import {
   calculateTimerElapsedSeconds,
+  calculateTimerPausedSeconds,
+  evaluateFocusLockStatus,
+  evaluateTaskVerification,
   formatClockSeconds,
   toDateKey,
+  transitionPomodoroPhase,
 } from './utils/logic';
+import {
+  getPref,
+  hideNativeSplash,
+  initNativeShell,
+  playCompletionChime,
+  sendNativeAlert,
+  setPref,
+  syncNativeFocusLockPolicy,
+  syncNativeTheme,
+  syncScheduledReminders,
+  triggerHaptic,
+} from './services/nativeBridge';
 import { TaskModal } from './components/TaskModal';
 import { ProofModeModal } from './components/ProofModeModal';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { SessionSummaryModal } from './components/SessionSummaryModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { MissionControlView } from './views/MissionControlView';
 import { TasksView } from './views/TasksView';
 import { PlannerView } from './views/PlannerView';
 import { StudyView } from './views/StudyView';
+import { ExamsView } from './views/ExamsView';
 import { ExerciseView } from './views/ExerciseView';
 import { WeeklyOverviewView } from './views/WeeklyOverviewView';
 import { HabitsView } from './views/HabitsView';
@@ -66,6 +87,7 @@ const NAV_ITEMS: Array<{
   { id: 'tasks', label: 'Tasks', icon: CheckSquare },
   { id: 'planner', label: 'Weekly Planner', icon: Calendar },
   { id: 'study', label: 'Study', icon: BookOpen },
+  { id: 'exams', label: 'Exams', icon: GraduationCap },
   { id: 'exercise', label: 'Exercise', icon: Dumbbell },
   { id: 'habits', label: 'Habits', icon: Flame },
   { id: 'activity', label: 'Activity', icon: Activity },
@@ -89,7 +111,6 @@ const MOBILE_PRIMARY_TABS: Array<{
 ];
 
 function adjustHexBrightness(hex: string): string {
-  // Subtle darken for hover state
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return hex;
   const num = parseInt(clean, 16);
@@ -108,6 +129,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [isSignedInAccount, setIsSignedInAccount] = useState(false);
+  const [networkOnline, setNetworkOnline] = useState(true);
 
   // Modals
   const [taskModalOpen, setTaskModalOpen] = useState(false);
@@ -116,9 +138,10 @@ export default function App() {
   const [proofTask, setProofTask] = useState<Task | null>(null);
   const [proofModalOpen, setProofModalOpen] = useState(false);
   const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
+  const [completedSummary, setCompletedSummary] = useState<CompletedSessionSummary | null>(null);
 
-  // Persistent Active Timer (survives reload via timestamp math)
-  const [activeTimer, setActiveTimer] = useState<ActiveTimerState | null>(() => {
+  // Persistent Active Timer (rehydrated from both local storage / Preferences and SQLite backend)
+  const [activeTimer, setActiveTimerState] = useState<ActiveTimerState | null>(() => {
     try {
       const raw = localStorage.getItem(TIMER_STORAGE_KEY);
       return raw ? (JSON.parse(raw) as ActiveTimerState) : null;
@@ -128,6 +151,16 @@ export default function App() {
   });
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [timerCompletedToast, setTimerCompletedToast] = useState<string | null>(null);
+  const alertedTimerKeyRef = useRef<string | null>(null);
+  const autoPhaseLockRef = useRef<boolean>(false);
+
+  const persistActiveTimer = useCallback((nextTimer: ActiveTimerState | null, syncRemote = true) => {
+    setActiveTimerState(nextTimer);
+    setPref(TIMER_STORAGE_KEY, nextTimer ? JSON.stringify(nextTimer) : null).catch(() => {});
+    if (syncRemote) {
+      syncActiveTimerToServer(nextTimer).catch(() => {});
+    }
+  }, []);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -135,10 +168,30 @@ export default function App() {
     try {
       const data = await apiRequest<DashboardBundle>('/api/dashboard');
       setBundle(data);
+
+      // Reconcile persisted timer between Capacitor Preferences/localStorage and SQLite active_timers
+      const rawPref = await getPref(TIMER_STORAGE_KEY);
+      let localTimer: ActiveTimerState | null = null;
+      try {
+        localTimer = rawPref ? (JSON.parse(rawPref) as ActiveTimerState) : null;
+      } catch {
+        localTimer = null;
+      }
+
+      if (data.activeTimer && (!localTimer || data.activeTimer.startedAtMs >= localTimer.startedAtMs)) {
+        setActiveTimerState(data.activeTimer);
+        await setPref(TIMER_STORAGE_KEY, JSON.stringify(data.activeTimer));
+      } else if (localTimer && !data.activeTimer) {
+        setActiveTimerState(localTimer);
+        syncActiveTimerToServer(localTimer).catch(() => {});
+      } else if (localTimer) {
+        setActiveTimerState(localTimer);
+      }
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to load workspace.');
     } finally {
       setLoading(false);
+      hideNativeSplash();
     }
   }, []);
 
@@ -146,7 +199,49 @@ export default function App() {
     loadDashboard();
   }, [loadDashboard]);
 
-  // Apply theme & accent color to documentElement
+  // Native shell listeners: Android hardware back button & network connectivity
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    initNativeShell({
+      onBackPress: () => {
+        if (completedSummary) {
+          setCompletedSummary(null);
+          return true;
+        }
+        if (taskModalOpen) {
+          setTaskModalOpen(false);
+          return true;
+        }
+        if (proofModalOpen) {
+          setProofModalOpen(false);
+          return true;
+        }
+        if (taskToDelete) {
+          setTaskToDelete(null);
+          return true;
+        }
+        if (mobileMoreOpen) {
+          setMobileMoreOpen(false);
+          return true;
+        }
+        if (section !== 'mission-control') {
+          setSection('mission-control');
+          return true;
+        }
+        return false;
+      },
+      onNetworkChange: ({ connected }) => {
+        setNetworkOnline(connected);
+      },
+    }).then((fn) => {
+      cleanup = fn;
+    });
+    return () => {
+      cleanup?.();
+    };
+  }, [completedSummary, taskModalOpen, proofModalOpen, taskToDelete, mobileMoreOpen, section]);
+
+  // Apply theme & accent color + native status bar + lock policy + reminders
   useEffect(() => {
     if (!bundle) return;
     const root = document.documentElement;
@@ -159,20 +254,12 @@ export default function App() {
     root.style.setProperty('--accent', accent);
     root.style.setProperty('--accent-hover', adjustHexBrightness(accent));
     root.style.setProperty('--accent-soft', `${accent}22`);
-  }, [bundle]);
 
-  // Persist timer state across restarts
-  useEffect(() => {
-    try {
-      if (activeTimer) {
-        localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify(activeTimer));
-      } else {
-        localStorage.removeItem(TIMER_STORAGE_KEY);
-      }
-    } catch {
-      // ignore storage quota
-    }
-  }, [activeTimer]);
+    syncNativeTheme(bundle.settings.theme);
+    const lockStatus = evaluateFocusLockStatus(bundle.focusLock, bundle.tasks, toDateKey(new Date()));
+    syncNativeFocusLockPolicy(bundle.focusLock, lockStatus.lockActive);
+    syncScheduledReminders(bundle);
+  }, [bundle]);
 
   // Tick timer every second only while running
   useEffect(() => {
@@ -181,25 +268,99 @@ export default function App() {
       const now = Date.now();
       setNowMs(now);
       const elapsed = calculateTimerElapsedSeconds(activeTimer, now);
-      if (elapsed >= activeTimer.targetSeconds && !timerCompletedToast) {
-        setTimerCompletedToast(
-          `${activeTimer.kind.toUpperCase()} timer reached target (${formatClockSeconds(
-            activeTimer.targetSeconds
-          )}). Click End & Save to log your session.`
-        );
-        if (
-          bundle?.settings.notifications.focusSessions &&
-          'Notification' in window &&
-          Notification.permission === 'granted'
-        ) {
-          new Notification('FOCUSLOCK Timer Complete', {
-            body: 'Your active focus block reached its target duration.',
-          });
+      const alertKey = `${activeTimer.id}-${activeTimer.phase}-${activeTimer.completedFocusCycles || 0}`;
+
+      if (elapsed >= activeTimer.targetSeconds) {
+        if (activeTimer.kind === 'pomodoro' && activeTimer.autoTransition) {
+          if (autoPhaseLockRef.current) return;
+          autoPhaseLockRef.current = true;
+          const prevPhase = activeTimer.phase;
+          const { nextTimer, completedFocusSeconds } = transitionPomodoroPhase(activeTimer, now);
+          const pausedSecs = calculateTimerPausedSeconds(activeTimer, now);
+
+          if (activeTimer.soundEnabled !== false) playCompletionChime();
+          triggerHaptic('success');
+          if (bundle?.settings.notifications.focusSessions) {
+            sendNativeAlert(
+              prevPhase === 'focus' ? 'Pomodoro Focus Complete' : 'Break Complete',
+              prevPhase === 'focus'
+                ? 'Focus cycle logged. Break interval started.'
+                : 'Break ended. Focus interval started.'
+            );
+          }
+
+          persistActiveTimer(nextTimer);
+          setTimerCompletedToast(
+            prevPhase === 'focus'
+              ? 'Focus interval complete! Saved focus cycle and transitioned to break.'
+              : 'Break complete! Transitioned back to focus interval.'
+          );
+
+          if (prevPhase === 'focus' && completedFocusSeconds > 0) {
+            apiRequest<BundleResponse>('/api/focus/sessions', {
+              method: 'POST',
+              body: JSON.stringify({
+                taskId: activeTimer.taskId || null,
+                mode: activeTimer.pomodoroMode,
+                focusMinutes: Math.round((activeTimer.focusSeconds || activeTimer.targetSeconds) / 60),
+                breakMinutes: Math.round(activeTimer.breakSeconds / 60),
+                actualFocusSeconds: completedFocusSeconds,
+                pausedDurationSeconds: pausedSecs,
+                date: toDateKey(new Date()),
+                startedAt: new Date(activeTimer.startedAtMs).toISOString(),
+                endedAt: new Date(now).toISOString(),
+                label: activeTimer.taskTitle || 'Focus Session',
+                clientSessionKey: `${activeTimer.id}-c${activeTimer.completedFocusCycles || 0}`,
+              }),
+            })
+              .then((res) => setBundle(res.bundle))
+              .catch(() => {})
+              .finally(() => {
+                autoPhaseLockRef.current = false;
+              });
+          } else {
+            autoPhaseLockRef.current = false;
+          }
+          return;
+        }
+
+        if (alertedTimerKeyRef.current !== alertKey) {
+          alertedTimerKeyRef.current = alertKey;
+          setTimerCompletedToast(
+            `${activeTimer.kind.toUpperCase()} timer reached target (${formatClockSeconds(
+              activeTimer.targetSeconds
+            )}). Click Finish & Save to log your session.`
+          );
+          if (activeTimer.soundEnabled !== false) playCompletionChime();
+          triggerHaptic('success');
+          if (bundle?.settings.notifications.focusSessions) {
+            sendNativeAlert(
+              'FOCUSLOCK Timer Complete',
+              'Your active session reached its target duration.'
+            );
+          }
         }
       }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [activeTimer, timerCompletedToast, bundle?.settings.notifications.focusSessions]);
+  }, [activeTimer, bundle?.settings.notifications.focusSessions, persistActiveTimer]);
+
+  const computeVerificationUpdateNote = (nextBundle: DashboardBundle, taskId: string | null) => {
+    if (!taskId) return null;
+    const t = nextBundle.tasks.find((item) => item.id === taskId);
+    if (!t) return null;
+    const ev = evaluateTaskVerification(
+      t,
+      nextBundle.studySessions,
+      nextBundle.exerciseSessions,
+      nextBundle.evidence,
+      nextBundle.focusSessions
+    );
+    if (ev.allSatisfied) {
+      return `Mission "${t.title}" now has all verification requirements satisfied.`;
+    }
+    return `Mission "${t.title}" status: ${ev.statusLabel}. Remaining: ${ev.missingRequirements.join(', ')}.`;
+  };
 
   const handleSaveTask = async (payload: Record<string, unknown>, existingId?: string) => {
     const res = existingId
@@ -216,11 +377,22 @@ export default function App() {
 
   const handleToggleTaskComplete = async (task: Task) => {
     setErrorBanner(null);
-    if (task.state !== 'completed' && task.requiresPhoto) {
-      const hasEvidence = bundle?.evidence.some((e) => e.taskId === task.id);
-      if (!hasEvidence) {
-        setProofTask(task);
-        setProofModalOpen(true);
+    if (task.state !== 'completed' && bundle) {
+      const evalResult = evaluateTaskVerification(
+        task,
+        bundle.studySessions,
+        bundle.exerciseSessions,
+        bundle.evidence,
+        bundle.focusSessions
+      );
+      if (!evalResult.allSatisfied) {
+        setErrorBanner(
+          `Cannot complete "${task.title}" yet — ${evalResult.missingRequirements.join(' · ')}.`
+        );
+        if (!evalResult.hasEvidence && evalResult.timerSatisfied && evalResult.hasReflection) {
+          setProofTask(task);
+          setProofModalOpen(true);
+        }
         return;
       }
     }
@@ -231,6 +403,7 @@ export default function App() {
         body: JSON.stringify({ state: nextState }),
       });
       setBundle(res.bundle);
+      triggerHaptic(nextState === 'completed' ? 'success' : 'light');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Unable to update task state.');
     }
@@ -247,6 +420,15 @@ export default function App() {
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Unable to update task state.');
     }
+  };
+
+  const handleSaveReflection = async (taskId: string, reflectionText: string) => {
+    setErrorBanner(null);
+    const res = await apiRequest<BundleResponse>(`/api/tasks/${taskId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reflectionText }),
+    });
+    setBundle(res.bundle);
   };
 
   const handleRescheduleTask = async (taskId: string, newDate: string) => {
@@ -283,26 +465,36 @@ export default function App() {
     subjectName: string;
     chapterId: string | null;
     chapterTitle: string;
+    topicId?: string | null;
+    topicTitle?: string;
     taskId: string | null;
     taskTitle: string;
+    soundEnabled?: boolean;
+    kind?: 'study' | 'task';
   }) => {
     const now = Date.now();
     setNowMs(now);
     setTimerCompletedToast(null);
-    setActiveTimer({
-      id: `st-${now}-${Math.random().toString(36).slice(2, 7)}`,
-      kind: 'study',
+    alertedTimerKeyRef.current = null;
+    persistActiveTimer({
+      id: `${opts.kind === 'task' ? 'tk' : 'st'}-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      kind: opts.kind || 'study',
       status: 'running',
       startedAtMs: now,
       accumulatedActiveMs: 0,
+      accumulatedPausedMs: 0,
+      pausedAtMs: null,
       lastResumedAtMs: now,
       targetSeconds: opts.minutes * 60,
       phase: 'focus',
       breakSeconds: 0,
+      soundEnabled: opts.soundEnabled !== false,
       subjectId: opts.subjectId,
       subjectName: opts.subjectName,
       chapterId: opts.chapterId,
       chapterTitle: opts.chapterTitle,
+      topicId: opts.topicId || null,
+      topicTitle: opts.topicTitle || '',
       taskId: opts.taskId,
       taskTitle: opts.taskTitle,
       exerciseCategory: '',
@@ -311,15 +503,94 @@ export default function App() {
     });
   };
 
+  const startExerciseTimer = (opts: {
+    category: string;
+    minutes: number;
+    intensity: 'light' | 'moderate' | 'vigorous';
+    taskId?: string | null;
+    taskTitle?: string;
+    soundEnabled?: boolean;
+  }) => {
+    const now = Date.now();
+    setNowMs(now);
+    setTimerCompletedToast(null);
+    alertedTimerKeyRef.current = null;
+    persistActiveTimer({
+      id: `ex-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      kind: 'exercise',
+      status: 'running',
+      startedAtMs: now,
+      accumulatedActiveMs: 0,
+      accumulatedPausedMs: 0,
+      pausedAtMs: null,
+      lastResumedAtMs: now,
+      targetSeconds: opts.minutes * 60,
+      phase: 'focus',
+      breakSeconds: 0,
+      soundEnabled: opts.soundEnabled !== false,
+      subjectId: null,
+      subjectName: '',
+      chapterId: null,
+      chapterTitle: '',
+      taskId: opts.taskId || null,
+      taskTitle: opts.taskTitle || '',
+      exerciseCategory: opts.category,
+      intensity: opts.intensity,
+      pomodoroMode: '25/5',
+    });
+  };
+
+  const startPomodoro = (opts: {
+    mode: '25/5' | '50/10' | '45/15' | 'custom';
+    focusMinutes: number;
+    breakMinutes: number;
+    label: string;
+    taskId?: string | null;
+    autoTransition?: boolean;
+    soundEnabled?: boolean;
+  }) => {
+    const now = Date.now();
+    setNowMs(now);
+    setTimerCompletedToast(null);
+    alertedTimerKeyRef.current = null;
+    persistActiveTimer({
+      id: `pm-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      kind: 'pomodoro',
+      status: 'running',
+      startedAtMs: now,
+      accumulatedActiveMs: 0,
+      accumulatedPausedMs: 0,
+      pausedAtMs: null,
+      lastResumedAtMs: now,
+      targetSeconds: opts.focusMinutes * 60,
+      focusSeconds: opts.focusMinutes * 60,
+      phase: 'focus',
+      breakSeconds: opts.breakMinutes * 60,
+      autoTransition: opts.autoTransition !== false,
+      completedFocusCycles: 0,
+      soundEnabled: opts.soundEnabled !== false,
+      subjectId: null,
+      subjectName: '',
+      chapterId: null,
+      chapterTitle: '',
+      taskId: opts.taskId || null,
+      taskTitle: opts.label,
+      exerciseCategory: '',
+      intensity: 'moderate',
+      pomodoroMode: opts.mode,
+    });
+  };
+
   const pauseTimer = () => {
     if (!activeTimer || activeTimer.status !== 'running') return;
     const now = Date.now();
     const extra = activeTimer.lastResumedAtMs ? Math.max(0, now - activeTimer.lastResumedAtMs) : 0;
     setNowMs(now);
-    setActiveTimer({
+    persistActiveTimer({
       ...activeTimer,
       status: 'paused',
       accumulatedActiveMs: activeTimer.accumulatedActiveMs + extra,
+      pausedAtMs: now,
       lastResumedAtMs: null,
     });
   };
@@ -327,17 +598,51 @@ export default function App() {
   const resumeTimer = () => {
     if (!activeTimer || activeTimer.status !== 'paused') return;
     const now = Date.now();
+    const extraPaused = activeTimer.pausedAtMs ? Math.max(0, now - activeTimer.pausedAtMs) : 0;
     setNowMs(now);
-    setActiveTimer({
+    persistActiveTimer({
       ...activeTimer,
       status: 'running',
+      accumulatedPausedMs: (activeTimer.accumulatedPausedMs || 0) + extraPaused,
+      pausedAtMs: null,
       lastResumedAtMs: now,
     });
   };
 
   const resetTimer = () => {
-    setActiveTimer(null);
+    alertedTimerKeyRef.current = null;
     setTimerCompletedToast(null);
+    persistActiveTimer(null);
+  };
+
+  const skipPomodoroPhase = async () => {
+    if (!activeTimer || activeTimer.kind !== 'pomodoro') return;
+    const now = Date.now();
+    const prevPhase = activeTimer.phase;
+    const pausedSecs = calculateTimerPausedSeconds(activeTimer, now);
+    const { nextTimer, completedFocusSeconds } = transitionPomodoroPhase(activeTimer, now);
+    setNowMs(now);
+    persistActiveTimer(nextTimer);
+
+    if (prevPhase === 'focus' && completedFocusSeconds >= 10) {
+      const res = await apiRequest<BundleResponse>('/api/focus/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          taskId: activeTimer.taskId || null,
+          mode: activeTimer.pomodoroMode,
+          focusMinutes: Math.round((activeTimer.focusSeconds || activeTimer.targetSeconds) / 60),
+          breakMinutes: Math.round(activeTimer.breakSeconds / 60),
+          actualFocusSeconds: completedFocusSeconds,
+          pausedDurationSeconds: pausedSecs,
+          date: toDateKey(new Date()),
+          startedAt: new Date(activeTimer.startedAtMs).toISOString(),
+          endedAt: new Date(now).toISOString(),
+          label: activeTimer.taskTitle || 'Focus Session',
+          clientSessionKey: `${activeTimer.id}-c${activeTimer.completedFocusCycles || 0}`,
+        }),
+      });
+      setBundle(res.bundle);
+    }
   };
 
   const currentNavMeta = NAV_ITEMS.find((n) => n.id === section) || NAV_ITEMS[0];
@@ -426,7 +731,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Bar (Compact 52px on mobile, 64px on desktop) */}
+        {/* Top Bar */}
         <header className="sticky top-0 z-30 h-[52px] lg:h-16 flex items-center justify-between gap-4 border-b border-zinc-200 dark:border-zinc-800/80 bg-white/90 dark:bg-[#0B0C0E]/90 backdrop-blur-md px-4 sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <span className="lg:hidden font-display text-base font-bold tracking-tight whitespace-nowrap">
@@ -441,6 +746,7 @@ export default function App() {
             {activeTimer && (
               <button
                 type="button"
+                data-testid="header-active-timer"
                 onClick={() =>
                   setSection(
                     activeTimer.kind === 'exercise'
@@ -452,11 +758,13 @@ export default function App() {
                 }
                 className="min-h-[34px] rounded-lg border border-zinc-200 dark:border-zinc-700 px-2.5 font-mono text-xs tabular-nums text-[var(--accent)]"
               >
+                {activeTimer.status === 'paused' ? 'PAUSED ' : ''}
                 {formatClockSeconds(
                   Math.max(0, activeTimer.targetSeconds - calculateTimerElapsedSeconds(activeTimer, nowMs))
                 )}
               </button>
             )}
+            <PWAInstallButton compact />
             <button
               type="button"
               onClick={() => {
@@ -473,8 +781,19 @@ export default function App() {
         </header>
 
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-10">
+          {!networkOnline && (
+            <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-600 dark:text-amber-300">
+              <span>
+                Offline mode active — changes are saved locally on your device and remote AI/cloud sync will resume when connected.
+              </span>
+            </div>
+          )}
+
           {errorBanner && (
-            <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
+            <div
+              data-testid="app-error-banner"
+              className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400"
+            >
               <span>{errorBanner}</span>
               <button
                 type="button"
@@ -524,18 +843,40 @@ export default function App() {
                 setProofModalOpen(true);
               }}
               onStartTaskTimer={(t) => {
-                const sub = bundle.subjects.find((s) => s.id === t.subjectId);
-                startStudyTimer({
-                  minutes: t.requiredTimerMinutes || t.estimatedMinutes || 25,
-                  subjectId: t.subjectId,
-                  subjectName: sub?.name || t.category,
-                  chapterId: t.chapterId,
-                  chapterTitle: '',
-                  taskId: t.id,
-                  taskTitle: t.title,
-                });
-                setSection(t.verificationType === 'exercise_timer' ? 'exercise' : 'study');
+                const isExercise =
+                  t.verificationType === 'exercise_timer' ||
+                  t.category.toLowerCase().includes('exercise');
+                const isStudy =
+                  t.verificationType === 'study_timer' ||
+                  ['studying', 'homework', 'schoolwork', 'reading', 'language learning'].includes(
+                    t.category.toLowerCase()
+                  );
+                const mins = t.requiredTimerMinutes || t.estimatedMinutes || 25;
+                if (isExercise) {
+                  startExerciseTimer({
+                    category: t.title,
+                    minutes: mins,
+                    intensity: 'moderate',
+                    taskId: t.id,
+                    taskTitle: t.title,
+                  });
+                  setSection('exercise');
+                } else {
+                  const sub = bundle.subjects.find((s) => s.id === t.subjectId);
+                  startStudyTimer({
+                    minutes: mins,
+                    subjectId: t.subjectId,
+                    subjectName: sub?.name || t.category,
+                    chapterId: t.chapterId,
+                    chapterTitle: '',
+                    taskId: t.id,
+                    taskTitle: t.title,
+                    kind: isStudy ? 'study' : 'task',
+                  });
+                  setSection('study');
+                }
               }}
+              onSaveReflection={handleSaveReflection}
               onToggleHabitToday={async (habitId) => {
                 const res = await apiRequest<BundleResponse>(`/api/habits/${habitId}/toggle`, {
                   method: 'POST',
@@ -559,12 +900,78 @@ export default function App() {
                 setTaskModalOpen(true);
               }}
               onDeleteTask={(t) => setTaskToDelete(t)}
+              onDuplicateTask={async (taskId) => {
+                const res = await apiRequest<BundleResponse>(`/api/tasks/${taskId}/duplicate`, {
+                  method: 'POST',
+                });
+                setBundle(res.bundle);
+              }}
+              onUpdateTaskSubtasks={async (taskId, subtasks) => {
+                setBundle((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        tasks: prev.tasks.map((item) =>
+                          item.id === taskId ? { ...item, subtasks } : item
+                        ),
+                      }
+                    : prev
+                );
+                try {
+                  const res = await apiRequest<BundleResponse>(`/api/tasks/${taskId}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ subtasks }),
+                  });
+                  setBundle(res.bundle);
+                } catch (err) {
+                  await loadDashboard();
+                  setErrorBanner(
+                    err instanceof Error ? err.message : 'Failed to update subtasks.'
+                  );
+                }
+              }}
               onToggleTaskComplete={handleToggleTaskComplete}
               onUpdateTaskState={handleUpdateTaskState}
               onRescheduleTask={handleRescheduleTask}
               onOpenProofMode={(t) => {
                 setProofTask(t);
                 setProofModalOpen(true);
+              }}
+              onStartTaskTimer={(t) => {
+                const isExercise =
+                  t.verificationType === 'exercise_timer' ||
+                  t.category.toLowerCase().includes('exercise');
+                const mins = t.requiredTimerMinutes || t.estimatedMinutes || 25;
+                if (isExercise) {
+                  startExerciseTimer({
+                    category: t.title,
+                    minutes: mins,
+                    intensity: 'moderate',
+                    taskId: t.id,
+                    taskTitle: t.title,
+                  });
+                  setSection('exercise');
+                } else {
+                  const sub = bundle.subjects.find((s) => s.id === t.subjectId);
+                  startStudyTimer({
+                    minutes: mins,
+                    subjectId: t.subjectId,
+                    subjectName: sub?.name || t.category,
+                    chapterId: t.chapterId,
+                    chapterTitle: '',
+                    taskId: t.id,
+                    taskTitle: t.title,
+                    kind: 'task',
+                  });
+                  setSection('study');
+                }
+              }}
+              onSaveReflection={handleSaveReflection}
+              onDeleteEvidence={async (id) => {
+                const res = await apiRequest<BundleResponse>(`/api/evidence/${id}`, {
+                  method: 'DELETE',
+                });
+                setBundle(res.bundle);
               }}
               onCreateTaskDirect={(payload) => handleSaveTask(payload)}
             />
@@ -593,6 +1000,19 @@ export default function App() {
                 setTaskDefaultDate(date);
                 setTaskModalOpen(true);
               }}
+              onAddCalendarEvent={async (payload) => {
+                const res = await apiRequest<BundleResponse>('/api/calendar-events', {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                });
+                setBundle(res.bundle);
+              }}
+              onDeleteCalendarEvent={async (id) => {
+                const res = await apiRequest<BundleResponse>(`/api/calendar-events/${id}`, {
+                  method: 'DELETE',
+                });
+                setBundle(res.bundle);
+              }}
             />
           )}
 
@@ -611,6 +1031,21 @@ export default function App() {
                   body: JSON.stringify({ ...payload, date: toDateKey(new Date()) }),
                 });
                 setBundle(res.bundle);
+                setCompletedSummary({
+                  kind: activeTimer?.kind === 'task' ? 'task' : 'study',
+                  title: payload.taskTitle || payload.subjectName || 'Study Session',
+                  subtitle: [payload.subjectName, payload.chapterTitle, payload.topicTitle]
+                    .filter(Boolean)
+                    .join(' · '),
+                  activeSeconds: payload.durationSeconds,
+                  pausedSeconds: payload.pausedDurationSeconds,
+                  startedAt: payload.startedAt,
+                  endedAt: payload.endedAt,
+                  taskVerificationMessage: computeVerificationUpdateNote(
+                    res.bundle,
+                    payload.taskId
+                  ),
+                });
               }}
               onAddSubject={async (name, color) => {
                 const res = await apiRequest<BundleResponse>('/api/study/subjects', {
@@ -658,6 +1093,53 @@ export default function App() {
                 });
                 setBundle(res.bundle);
               }}
+              onUpdateExam={async (id, payload) => {
+                const res = await apiRequest<BundleResponse>(`/api/study/exams/${id}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify(payload),
+                });
+                setBundle(res.bundle);
+              }}
+              onDeleteExam={async (id) => {
+                const res = await apiRequest<BundleResponse>(`/api/study/exams/${id}`, {
+                  method: 'DELETE',
+                });
+                setBundle(res.bundle);
+              }}
+              onAddHomework={async (payload) => {
+                const res = await apiRequest<BundleResponse>('/api/study/homework', {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                });
+                setBundle(res.bundle);
+              }}
+              onToggleHomework={async (id, completed, submitted) => {
+                const res = await apiRequest<BundleResponse>(`/api/study/homework/${id}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ completed, submitted }),
+                });
+                setBundle(res.bundle);
+              }}
+            />
+          )}
+
+          {section === 'exams' && (
+            <ExamsView
+              bundle={bundle}
+              onAddExam={async (payload) => {
+                const res = await apiRequest<BundleResponse>('/api/study/exams', {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                });
+                setBundle(res.bundle);
+              }}
+              onUpdateExam={async (id, payload) => {
+                const res = await apiRequest<BundleResponse>(`/api/study/exams/${id}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify(payload),
+                });
+                setBundle(res.bundle);
+              }}
               onDeleteExam={async (id) => {
                 const res = await apiRequest<BundleResponse>(`/api/study/exams/${id}`, {
                   method: 'DELETE',
@@ -686,31 +1168,7 @@ export default function App() {
               bundle={bundle}
               activeTimer={activeTimer}
               nowMs={nowMs}
-              onStartExerciseTimer={({ category, minutes, intensity }) => {
-                const now = Date.now();
-                setNowMs(now);
-                setTimerCompletedToast(null);
-                setActiveTimer({
-                  id: `ex-${now}-${Math.random().toString(36).slice(2, 7)}`,
-                  kind: 'exercise',
-                  status: 'running',
-                  startedAtMs: now,
-                  accumulatedActiveMs: 0,
-                  lastResumedAtMs: now,
-                  targetSeconds: minutes * 60,
-                  phase: 'focus',
-                  breakSeconds: 0,
-                  subjectId: null,
-                  subjectName: '',
-                  chapterId: null,
-                  chapterTitle: '',
-                  taskId: null,
-                  taskTitle: '',
-                  exerciseCategory: category,
-                  intensity,
-                  pomodoroMode: '25/5',
-                });
-              }}
+              onStartExerciseTimer={startExerciseTimer}
               onPauseTimer={pauseTimer}
               onResumeTimer={resumeTimer}
               onResetTimer={resetTimer}
@@ -720,6 +1178,23 @@ export default function App() {
                   body: JSON.stringify(payload),
                 });
                 setBundle(res.bundle);
+                if (!payload.clientSessionKey.startsWith('manual-ex-')) {
+                  setCompletedSummary({
+                    kind: 'exercise',
+                    title: payload.category,
+                    subtitle: `${payload.intensity} intensity${
+                      payload.taskTitle ? ` · ${payload.taskTitle}` : ''
+                    }`,
+                    activeSeconds: payload.durationSeconds,
+                    pausedSeconds: payload.pausedDurationSeconds,
+                    startedAt: payload.startedAt,
+                    endedAt: payload.endedAt,
+                    taskVerificationMessage: computeVerificationUpdateNote(
+                      res.bundle,
+                      payload.taskId || null
+                    ),
+                  });
+                }
               }}
               onDeleteExerciseSession={async (id) => {
                 const res = await apiRequest<BundleResponse>(`/api/exercise/sessions/${id}`, {
@@ -736,6 +1211,13 @@ export default function App() {
               onAddHabit={async (payload) => {
                 const res = await apiRequest<BundleResponse>('/api/habits', {
                   method: 'POST',
+                  body: JSON.stringify(payload),
+                });
+                setBundle(res.bundle);
+              }}
+              onEditHabit={async (id, payload) => {
+                const res = await apiRequest<BundleResponse>(`/api/habits/${id}`, {
+                  method: 'PATCH',
                   body: JSON.stringify(payload),
                 });
                 setBundle(res.bundle);
@@ -835,6 +1317,26 @@ export default function App() {
                 });
                 setBundle(res.bundle);
               }}
+              onAddJournalEntry={async (payload) => {
+                const res = await apiRequest<BundleResponse>('/api/journal', {
+                  method: 'POST',
+                  body: JSON.stringify(payload),
+                });
+                setBundle(res.bundle);
+              }}
+              onUpdateJournalEntry={async (id, payload) => {
+                const res = await apiRequest<BundleResponse>(`/api/journal/${id}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify(payload),
+                });
+                setBundle(res.bundle);
+              }}
+              onDeleteJournalEntry={async (id) => {
+                const res = await apiRequest<BundleResponse>(`/api/journal/${id}`, {
+                  method: 'DELETE',
+                });
+                setBundle(res.bundle);
+              }}
             />
           )}
 
@@ -866,40 +1368,30 @@ export default function App() {
                 });
                 setBundle(res.bundle);
               }}
-              onStartPomodoro={({ mode, focusMinutes, breakMinutes, label }) => {
-                const now = Date.now();
-                setNowMs(now);
-                setTimerCompletedToast(null);
-                setActiveTimer({
-                  id: `pm-${now}-${Math.random().toString(36).slice(2, 7)}`,
-                  kind: 'pomodoro',
-                  status: 'running',
-                  startedAtMs: now,
-                  accumulatedActiveMs: 0,
-                  lastResumedAtMs: now,
-                  targetSeconds: focusMinutes * 60,
-                  phase: 'focus',
-                  breakSeconds: breakMinutes * 60,
-                  subjectId: null,
-                  subjectName: '',
-                  chapterId: null,
-                  chapterTitle: '',
-                  taskId: null,
-                  taskTitle: label,
-                  exerciseCategory: '',
-                  intensity: 'moderate',
-                  pomodoroMode: mode,
-                });
-              }}
+              onStartPomodoro={startPomodoro}
               onPauseTimer={pauseTimer}
               onResumeTimer={resumeTimer}
               onResetTimer={resetTimer}
+              onSkipPomodoroPhase={skipPomodoroPhase}
               onSaveFocusSession={async (payload) => {
                 const res = await apiRequest<BundleResponse>('/api/focus/sessions', {
                   method: 'POST',
                   body: JSON.stringify({ ...payload, date: toDateKey(new Date()) }),
                 });
                 setBundle(res.bundle);
+                setCompletedSummary({
+                  kind: 'pomodoro',
+                  title: payload.label,
+                  subtitle: `Mode ${payload.mode}`,
+                  activeSeconds: payload.actualFocusSeconds,
+                  pausedSeconds: payload.pausedDurationSeconds,
+                  startedAt: payload.startedAt,
+                  endedAt: payload.endedAt,
+                  taskVerificationMessage: computeVerificationUpdateNote(
+                    res.bundle,
+                    payload.taskId || null
+                  ),
+                });
               }}
             />
           )}
@@ -918,6 +1410,7 @@ export default function App() {
                       priority: t.priority,
                       verificationType: t.verificationType as VerificationType,
                       scheduledDate: t.scheduledDate,
+                      startTime: t.startTime || null,
                     }),
                   });
                   latest = res.bundle;
@@ -966,7 +1459,7 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (58px + 52px top bar = 110px <= 13% of 844px viewport) */}
+      {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile Navigation"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-[58px] pb-safe bg-white/95 dark:bg-[#101216]/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-5 items-center"
@@ -1064,8 +1557,16 @@ export default function App() {
         open={proofModalOpen}
         task={proofTask}
         existingEvidence={bundle.evidence}
+        studySessions={bundle.studySessions}
+        exerciseSessions={bundle.exerciseSessions}
+        focusSessions={bundle.focusSessions}
         onClose={() => setProofModalOpen(false)}
         onBundleUpdated={(updated) => setBundle(updated)}
+      />
+
+      <SessionSummaryModal
+        summary={completedSummary}
+        onClose={() => setCompletedSummary(null)}
       />
 
       <ConfirmDialog

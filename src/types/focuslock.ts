@@ -3,6 +3,7 @@ export type NavSection =
   | 'tasks'
   | 'planner'
   | 'study'
+  | 'exams'
   | 'exercise'
   | 'habits'
   | 'activity'
@@ -21,7 +22,8 @@ export type TaskState =
   | 'waiting'
   | 'completed'
   | 'overdue'
-  | 'rescheduled';
+  | 'rescheduled'
+  | 'skipped';
 
 export type VerificationType =
   | 'manual'
@@ -30,6 +32,20 @@ export type VerificationType =
   | 'reflection'
   | 'study_timer'
   | 'exercise_timer';
+
+export type VerificationStatus =
+  | 'not_started'
+  | 'in_progress'
+  | 'awaiting_evidence'
+  | 'evidence_submitted'
+  | 'requirements_satisfied'
+  | 'completed';
+
+export interface TaskSubtask {
+  id: string;
+  title: string;
+  completed: boolean;
+}
 
 export interface Task {
   id: string;
@@ -44,10 +60,14 @@ export interface Task {
   estimatedMinutes: number;
   recurrence: 'none' | 'daily' | 'weekdays' | 'weekly';
   notes: string;
+  subtasks?: TaskSubtask[];
   verificationType: VerificationType;
   requiresPhoto: boolean;
+  requiresScreenshot: boolean;
   requiresTimer: boolean;
   requiredTimerMinutes: number;
+  requiresReflection: boolean;
+  verificationStatus: VerificationStatus;
   isRequired: boolean; // false = optional
   requireForFocusUnlock: boolean;
   state: TaskState;
@@ -115,9 +135,13 @@ export interface StudySession {
   subjectName: string;
   chapterId: string | null;
   chapterTitle: string;
+  topicId?: string | null;
+  topicTitle?: string;
   taskId: string | null;
   taskTitle: string;
   durationSeconds: number;
+  pausedDurationSeconds?: number;
+  sessionStatus?: 'completed' | 'cancelled';
   date: string; // YYYY-MM-DD
   startedAt: string;
   endedAt: string;
@@ -131,8 +155,12 @@ export interface StudySession {
 export interface ExerciseSession {
   id: string;
   userId: string;
+  taskId?: string | null;
+  taskTitle?: string;
   category: string;
   durationSeconds: number;
+  pausedDurationSeconds?: number;
+  sessionStatus?: 'completed' | 'cancelled';
   date: string; // YYYY-MM-DD
   startedAt: string;
   endedAt: string;
@@ -144,10 +172,12 @@ export interface ExerciseSession {
 export interface FocusSession {
   id: string;
   userId: string;
+  taskId?: string | null;
   mode: '25/5' | '50/10' | '45/15' | 'custom';
   focusMinutes: number;
   breakMinutes: number;
   actualFocusSeconds: number;
+  pausedDurationSeconds?: number;
   date: string;
   startedAt: string;
   endedAt: string;
@@ -159,11 +189,15 @@ export interface Habit {
   id: string;
   userId: string;
   name: string;
+  description?: string;
   category: string;
   recurrence: 'daily' | 'weekdays' | 'weekly' | 'custom';
   weekdays: number[]; // 0=Sun..6=Sat
   verificationType: VerificationType;
   targetPerWeek: number;
+  startDate?: string | null;
+  endDate?: string | null;
+  reminderTime?: string | null;
   createdAt: string;
 }
 
@@ -234,6 +268,31 @@ export interface LifeEntry {
   isMilestone: boolean;
 }
 
+export interface JournalEntry {
+  id: string;
+  userId: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  content: string;
+  mood: 'focused' | 'energized' | 'calm' | 'stressed' | 'tired' | 'grateful';
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CalendarEvent {
+  id: string;
+  userId: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
+  category: string;
+  recurring: 'none' | 'daily' | 'weekdays' | 'weekly';
+  notes: string;
+  createdAt: string;
+}
+
 export interface EvidenceFile {
   id: string;
   userId: string;
@@ -243,6 +302,7 @@ export interface EvidenceFile {
   mimeType: string;
   fileName: string;
   kind: 'photo' | 'screenshot';
+  uploadStatus?: 'uploaded' | 'failed';
   aiAnalysis: string | null;
   createdAt: string;
 }
@@ -266,6 +326,8 @@ export interface DistractionEntry {
   id: string;
   userId: string;
   appName: string;
+  category?: string;
+  notes?: string;
   date: string;
   minutesSpent: number;
   dailyLimitMinutes: number;
@@ -276,14 +338,20 @@ export interface UserSettings {
   userId: string;
   displayName: string;
   email: string;
+  profilePictureUrl?: string | null;
+  timezone?: string;
   theme: 'dark' | 'light';
   accentColor: string;
   firstDayOfWeek: 'monday' | 'sunday';
   defaultStudyMinutes: number;
   defaultPomodoroFocus: number;
   defaultPomodoroBreak: number;
+  weeklyStudyTargetHours?: number;
+  weeklyExerciseTargetHours?: number;
   dailyAvailabilityStart: string;
   dailyAvailabilityEnd: string;
+  quietHoursStart?: string;
+  quietHoursEnd?: string;
   notifications: {
     upcomingTasks: boolean;
     studyReminders: boolean;
@@ -298,23 +366,42 @@ export interface UserSettings {
 
 export interface ActiveTimerState {
   id: string;
-  kind: 'study' | 'exercise' | 'pomodoro';
+  kind: 'study' | 'exercise' | 'pomodoro' | 'task';
   status: 'running' | 'paused';
   startedAtMs: number;
   accumulatedActiveMs: number;
+  accumulatedPausedMs?: number;
+  pausedAtMs?: number | null;
   lastResumedAtMs: number | null;
   targetSeconds: number;
   phase: 'focus' | 'break'; // for pomodoro
+  focusSeconds?: number;
   breakSeconds: number;
+  autoTransition?: boolean;
+  completedFocusCycles?: number;
+  soundEnabled?: boolean;
   subjectId: string | null;
   subjectName: string;
   chapterId: string | null;
   chapterTitle: string;
+  topicId?: string | null;
+  topicTitle?: string;
   taskId: string | null;
   taskTitle: string;
   exerciseCategory: string;
   intensity: 'light' | 'moderate' | 'vigorous';
   pomodoroMode: '25/5' | '50/10' | '45/15' | 'custom';
+}
+
+export interface CompletedSessionSummary {
+  kind: 'study' | 'exercise' | 'pomodoro' | 'task';
+  title: string;
+  subtitle: string;
+  activeSeconds: number;
+  pausedSeconds: number;
+  startedAt: string;
+  endedAt: string;
+  taskVerificationMessage?: string | null;
 }
 
 export interface DayBreakdown {
@@ -348,8 +435,11 @@ export interface DashboardBundle {
   goals: PersonalGoal[];
   challenges: Challenge[];
   lifeEntries: LifeEntry[];
+  journalEntries?: JournalEntry[];
+  calendarEvents?: CalendarEvent[];
   evidence: EvidenceFile[];
   focusLock: FocusLockConfig;
   distractions: DistractionEntry[];
   settings: UserSettings;
+  activeTimer?: ActiveTimerState | null;
 }

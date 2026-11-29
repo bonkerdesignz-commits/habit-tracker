@@ -2,21 +2,25 @@ import React, { useState } from 'react';
 import {
   BookOpen,
   CalendarClock,
-  CheckCircle2,
   Pause,
   Play,
   Plus,
-  RotateCcw,
   Square,
   Trash2,
+  Volume2,
+  VolumeX,
+  XCircle,
 } from 'lucide-react';
 import type {
   ActiveTimerState,
   DashboardBundle,
+  Exam,
   StudyTopic,
 } from '../types/focuslock';
 import {
+  addDays,
   calculateTimerElapsedSeconds,
+  calculateTimerPausedSeconds,
   formatClockSeconds,
   formatDurationMinutes,
   toDateKey,
@@ -32,8 +36,11 @@ interface StudyViewProps {
     subjectName: string;
     chapterId: string | null;
     chapterTitle: string;
+    topicId?: string | null;
+    topicTitle?: string;
     taskId: string | null;
     taskTitle: string;
+    soundEnabled?: boolean;
   }) => void;
   onPauseTimer: () => void;
   onResumeTimer: () => void;
@@ -43,9 +50,13 @@ interface StudyViewProps {
     subjectName: string;
     chapterId: string | null;
     chapterTitle: string;
+    topicId?: string | null;
+    topicTitle?: string;
     taskId: string | null;
     taskTitle: string;
     durationSeconds: number;
+    pausedDurationSeconds: number;
+    sessionStatus: 'completed' | 'cancelled';
     startedAt: string;
     endedAt: string;
     journalStudied: string;
@@ -57,7 +68,11 @@ interface StudyViewProps {
   onAddSubject: (name: string, color: string) => Promise<void>;
   onAddChapter: (subjectId: string, title: string, notes: string) => Promise<void>;
   onAddTopic: (chapterId: string, title: string, intervalDays: number) => Promise<void>;
-  onUpdateTopicStatus: (topicId: string, status: StudyTopic['status'], intervalDays: number) => Promise<void>;
+  onUpdateTopicStatus: (
+    topicId: string,
+    status: StudyTopic['status'],
+    intervalDays: number
+  ) => Promise<void>;
   onAddExam: (payload: {
     name: string;
     subjectId: string;
@@ -66,12 +81,13 @@ interface StudyViewProps {
     syllabusSummary: string;
     priority: string;
   }) => Promise<void>;
+  onUpdateExam: (id: string, payload: Partial<Exam>) => Promise<void>;
   onDeleteExam: (id: string) => Promise<void>;
   onAddHomework: (payload: { title: string; subjectName: string; dueDate: string }) => Promise<void>;
   onToggleHomework: (id: string, completed: boolean, submitted: boolean) => Promise<void>;
 }
 
-const PRESETS = [15, 25, 30, 45, 60];
+const PRESETS = [5, 10, 15, 25, 30, 45, 60];
 
 export const StudyView: React.FC<StudyViewProps> = ({
   bundle,
@@ -87,22 +103,30 @@ export const StudyView: React.FC<StudyViewProps> = ({
   onAddTopic,
   onUpdateTopicStatus,
   onAddExam,
+  onUpdateExam,
   onDeleteExam,
   onAddHomework,
   onToggleHomework,
 }) => {
   const [tab, setTab] = useState<'timer' | 'syllabus' | 'exams' | 'journal'>('timer');
+  const [jSearch, setJSearch] = useState('');
+  const [jSubjectFilter, setJSubjectFilter] = useState('all');
+  const [jDateScope, setJDateScope] = useState<'all' | 'today' | '7d'>('all');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
     bundle.subjects[0]?.id || ''
   );
   const [selectedChapterId, setSelectedChapterId] = useState<string>(
     bundle.subjects[0]?.chapters[0]?.id || ''
   );
+  const [selectedTopicId, setSelectedTopicId] = useState<string>('');
+  const [selectedTaskId, setSelectedTaskId] = useState<string>('');
   const [customMinutes, setCustomMinutes] = useState<number>(25);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
 
   // Study journal form on finish
   const [journalPromptOpen, setJournalPromptOpen] = useState(false);
   const [pendingFinishSeconds, setPendingFinishSeconds] = useState(0);
+  const [pendingPausedSeconds, setPendingPausedSeconds] = useState(0);
   const [pendingClientKey, setPendingClientKey] = useState('');
   const [jStudied, setJStudied] = useState('');
   const [jChapter, setJChapter] = useState('');
@@ -126,29 +150,44 @@ export const StudyView: React.FC<StudyViewProps> = ({
     selectedSubject?.chapters.find((c) => c.id === selectedChapterId) ||
     selectedSubject?.chapters[0] ||
     null;
+  const selectedTopic =
+    selectedChapter?.topics.find((t) => t.id === selectedTopicId) || null;
 
-  const isStudyTimer = activeTimer?.kind === 'study';
-  const elapsedSeconds = isStudyTimer
-    ? calculateTimerElapsedSeconds(activeTimer, nowMs)
-    : 0;
-  const remainingSeconds = isStudyTimer
-    ? Math.max(0, activeTimer.targetSeconds - elapsedSeconds)
-    : customMinutes * 60;
-  const progressPct = isStudyTimer
-    ? Math.min(100, Math.round((elapsedSeconds / Math.max(1, activeTimer.targetSeconds)) * 100))
-    : 0;
+  const linkableTasks = bundle.tasks.filter((t) => t.state !== 'completed');
+  const selectedTask = linkableTasks.find((t) => t.id === selectedTaskId) || null;
+
+  const isStudyTimer =
+    activeTimer?.kind === 'study' || activeTimer?.kind === 'task';
+  const elapsedSeconds =
+    isStudyTimer && activeTimer ? calculateTimerElapsedSeconds(activeTimer, nowMs) : 0;
+  const pausedSeconds =
+    isStudyTimer && activeTimer ? calculateTimerPausedSeconds(activeTimer, nowMs) : 0;
+  const remainingSeconds =
+    isStudyTimer && activeTimer
+      ? Math.max(0, activeTimer.targetSeconds - elapsedSeconds)
+      : customMinutes * 60;
+  const progressPct =
+    isStudyTimer && activeTimer
+      ? Math.min(
+          100,
+          Math.round((elapsedSeconds / Math.max(1, activeTimer.targetSeconds)) * 100)
+        )
+      : 0;
 
   const todayStr = toDateKey(new Date());
   const todayStudyMinutes = Math.round(
     bundle.studySessions
-      .filter((s) => s.date === todayStr)
+      .filter((s) => s.date === todayStr && s.sessionStatus !== 'cancelled')
       .reduce((acc, s) => acc + s.durationSeconds, 0) / 60
   );
 
   const handleEndAndJournal = () => {
     if (!isStudyTimer || !activeTimer) return;
-    const activeElapsed = Math.max(1, calculateTimerElapsedSeconds(activeTimer, Date.now()));
+    const now = Date.now();
+    const activeElapsed = Math.max(1, calculateTimerElapsedSeconds(activeTimer, now));
+    const pausedElapsed = calculateTimerPausedSeconds(activeTimer, now);
     setPendingFinishSeconds(activeElapsed);
+    setPendingPausedSeconds(pausedElapsed);
     setPendingClientKey(activeTimer.id);
     setJChapter(activeTimer.chapterTitle || '');
     setJournalPromptOpen(true);
@@ -162,9 +201,13 @@ export const StudyView: React.FC<StudyViewProps> = ({
       subjectName: activeTimer.subjectName || 'General Study',
       chapterId: activeTimer.chapterId,
       chapterTitle: activeTimer.chapterTitle,
+      topicId: activeTimer.topicId || null,
+      topicTitle: activeTimer.topicTitle || '',
       taskId: activeTimer.taskId,
       taskTitle: activeTimer.taskTitle,
       durationSeconds: pendingFinishSeconds,
+      pausedDurationSeconds: pendingPausedSeconds,
+      sessionStatus: 'completed',
       startedAt: new Date(activeTimer.startedAtMs).toISOString(),
       endedAt: new Date().toISOString(),
       journalStudied: jStudied,
@@ -183,7 +226,11 @@ export const StudyView: React.FC<StudyViewProps> = ({
   const revisionDueTopics = bundle.subjects.flatMap((s) =>
     s.chapters.flatMap((c) =>
       c.topics
-        .filter((t) => t.status === 'needs_revision' || (t.nextRevisionDate && t.nextRevisionDate <= todayStr))
+        .filter(
+          (t) =>
+            t.status === 'needs_revision' ||
+            (t.nextRevisionDate && t.nextRevisionDate <= todayStr)
+        )
         .map((t) => ({ subject: s, chapter: c, topic: t }))
     )
   );
@@ -196,10 +243,10 @@ export const StudyView: React.FC<StudyViewProps> = ({
             Study, Exams & Syllabus
           </h2>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Mandatory active study timer, spaced-repetition syllabus tracking, exam countdowns, and study journal.
+            Active study timer linked to subjects, chapters, topics, and missions with persistent state and journal logs.
           </p>
         </div>
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 overflow-x-auto max-w-full">
           {(
             [
               ['timer', 'Study Timer'],
@@ -227,27 +274,50 @@ export const StudyView: React.FC<StudyViewProps> = ({
       {tab === 'timer' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#131519] p-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                Active Study Timer (Paused time is excluded)
+                {isStudyTimer && activeTimer
+                  ? `${activeTimer.kind === 'task' ? 'Mission Timer' : 'Study Timer'} · ${
+                      activeTimer.status === 'paused' ? 'Paused' : 'Running'
+                    }`
+                  : 'Active Study Timer (Paused time excluded)'}
               </span>
-              <span className="font-mono text-xs text-indigo-500 tabular-nums">
-                Today: {formatDurationMinutes(todayStudyMinutes)}
-              </span>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSoundEnabled((s) => !s)}
+                  aria-label="Toggle completion sound"
+                  className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+                >
+                  {soundEnabled ? (
+                    <Volume2 className="h-3.5 w-3.5 text-indigo-500" />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5" />
+                  )}
+                  {soundEnabled ? 'Sound On' : 'Muted'}
+                </button>
+                <span className="font-mono text-xs text-indigo-500 tabular-nums">
+                  Today: {formatDurationMinutes(todayStudyMinutes)}
+                </span>
+              </div>
             </div>
 
             <div className="mt-6 text-center">
-              <div className="font-mono text-5xl sm:text-6xl font-bold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-50">
+              <div
+                data-testid="study-timer-countdown"
+                className="font-mono text-5xl sm:text-6xl font-bold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-50"
+              >
                 {formatClockSeconds(remainingSeconds)}
               </div>
               <div className="mt-2 font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                Active Elapsed: {formatClockSeconds(elapsedSeconds)} · Progress: {progressPct}%
+                Active: {formatClockSeconds(elapsedSeconds)} · Paused: {formatClockSeconds(pausedSeconds)} · {progressPct}%
               </div>
               {isStudyTimer && activeTimer && (
                 <p className="mt-2 text-sm font-medium text-indigo-500">
-                  {activeTimer.subjectName}
+                  {activeTimer.subjectName || 'Study Session'}
                   {activeTimer.chapterTitle ? ` · ${activeTimer.chapterTitle}` : ''}
-                  {activeTimer.taskTitle ? ` · ${activeTimer.taskTitle}` : ''}
+                  {activeTimer.topicTitle ? ` · ${activeTimer.topicTitle}` : ''}
+                  {activeTimer.taskTitle ? ` · Task: ${activeTimer.taskTitle}` : ''}
                 </p>
               )}
             </div>
@@ -273,6 +343,7 @@ export const StudyView: React.FC<StudyViewProps> = ({
                         setSelectedSubjectId(e.target.value);
                         const sub = bundle.subjects.find((s) => s.id === e.target.value);
                         setSelectedChapterId(sub?.chapters[0]?.id || '');
+                        setSelectedTopicId('');
                       }}
                       className="mt-1 w-full min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-sm"
                     >
@@ -290,13 +361,52 @@ export const StudyView: React.FC<StudyViewProps> = ({
                     <select
                       id="study-chap-sel"
                       value={selectedChapter?.id || ''}
-                      onChange={(e) => setSelectedChapterId(e.target.value)}
+                      onChange={(e) => {
+                        setSelectedChapterId(e.target.value);
+                        setSelectedTopicId('');
+                      }}
                       className="mt-1 w-full min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-sm"
                     >
                       <option value="">General Chapter</option>
                       {(selectedSubject?.chapters || []).map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="study-topic-sel" className="block text-xs font-medium text-zinc-500">
+                      Topic (Optional)
+                    </label>
+                    <select
+                      id="study-topic-sel"
+                      value={selectedTopic?.id || ''}
+                      onChange={(e) => setSelectedTopicId(e.target.value)}
+                      className="mt-1 w-full min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-sm"
+                    >
+                      <option value="">Any / General Topic</option>
+                      {(selectedChapter?.topics || []).map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="study-task-sel" className="block text-xs font-medium text-zinc-500">
+                      Link Mission / Task (Optional)
+                    </label>
+                    <select
+                      id="study-task-sel"
+                      value={selectedTaskId}
+                      onChange={(e) => setSelectedTaskId(e.target.value)}
+                      className="mt-1 w-full min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-sm"
+                    >
+                      <option value="">Unlinked Study Session</option>
+                      {linkableTasks.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title}
                         </option>
                       ))}
                     </select>
@@ -309,7 +419,7 @@ export const StudyView: React.FC<StudyViewProps> = ({
                       key={m}
                       type="button"
                       onClick={() => setCustomMinutes(m)}
-                      className={`min-h-[38px] rounded-xl border px-3.5 text-xs font-mono font-medium tabular-nums ${
+                      className={`min-h-[38px] rounded-xl border px-3 text-xs font-mono font-medium tabular-nums ${
                         customMinutes === m
                           ? 'border-indigo-500 bg-indigo-500/15 text-indigo-500'
                           : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400'
@@ -342,8 +452,11 @@ export const StudyView: React.FC<StudyViewProps> = ({
                       subjectName: selectedSubject?.name || 'General Study',
                       chapterId: selectedChapter?.id || null,
                       chapterTitle: selectedChapter?.title || '',
-                      taskId: null,
-                      taskTitle: '',
+                      topicId: selectedTopic?.id || null,
+                      topicTitle: selectedTopic?.title || '',
+                      taskId: selectedTask?.id || null,
+                      taskTitle: selectedTask?.title || '',
+                      soundEnabled,
                     })
                   }
                   className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-medium text-white hover:bg-indigo-700"
@@ -353,7 +466,7 @@ export const StudyView: React.FC<StudyViewProps> = ({
                 </button>
               ) : (
                 <>
-                  {activeTimer.status === 'running' ? (
+                  {activeTimer?.status === 'running' ? (
                     <button
                       type="button"
                       onClick={onPauseTimer}
@@ -378,15 +491,15 @@ export const StudyView: React.FC<StudyViewProps> = ({
                     className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-emerald-700"
                   >
                     <Square className="h-4 w-4" />
-                    End & Save Session
+                    Finish & Save Session
                   </button>
                   <button
                     type="button"
                     onClick={onResetTimer}
-                    className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-zinc-200 dark:border-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-500"
+                    className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-zinc-200 dark:border-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-500 hover:text-red-500"
                   >
-                    <RotateCcw className="h-4 w-4" />
-                    Reset
+                    <XCircle className="h-4 w-4" />
+                    Cancel
                   </button>
                 </>
               )}
@@ -397,9 +510,14 @@ export const StudyView: React.FC<StudyViewProps> = ({
                 onSubmit={handleConfirmSaveSession}
                 className="mt-6 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/80 p-4 space-y-3"
               >
-                <h4 className="text-sm font-semibold">
-                  Study Journal ({formatClockSeconds(pendingFinishSeconds)} recorded)
-                </h4>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold">
+                    Study Journal ({formatClockSeconds(pendingFinishSeconds)} active)
+                  </h4>
+                  <span className="font-mono text-xs text-zinc-500">
+                    Paused: {formatClockSeconds(pendingPausedSeconds)}
+                  </span>
+                </div>
                 <input
                   type="text"
                   placeholder="What did you study?"
@@ -497,7 +615,7 @@ export const StudyView: React.FC<StudyViewProps> = ({
                   const pct = allTopics.length ? Math.round((done / allTopics.length) * 100) : 0;
                   const mins = Math.round(
                     bundle.studySessions
-                      .filter((ss) => ss.subjectId === s.id)
+                      .filter((ss) => ss.subjectId === s.id && ss.sessionStatus !== 'cancelled')
                       .reduce((a, b) => a + b.durationSeconds, 0) / 60
                   );
                   return (
@@ -564,7 +682,10 @@ export const StudyView: React.FC<StudyViewProps> = ({
                 </div>
 
                 {sub.chapters.map((ch) => (
-                  <div key={ch.id} className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 space-y-2.5">
+                  <div
+                    key={ch.id}
+                    className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 space-y-2.5"
+                  >
                     <div className="text-sm font-medium">{ch.title}</div>
                     {ch.notes && <p className="text-xs text-zinc-500">{ch.notes}</p>}
                     <div className="space-y-1.5">
@@ -716,7 +837,22 @@ export const StudyView: React.FC<StudyViewProps> = ({
                         {ex.subjectName} · {ex.examDate} · {ex.syllabusSummary}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <select
+                        value={ex.prepStatus}
+                        aria-label={`Prep status for ${ex.name}`}
+                        onChange={(e) =>
+                          onUpdateExam(ex.id, {
+                            prepStatus: e.target.value as Exam['prepStatus'],
+                          })
+                        }
+                        className="min-h-[32px] rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-2 text-xs"
+                      >
+                        <option value="not_started">Not Started</option>
+                        <option value="in_progress">In Progress</option>
+                        <option value="revision">Revision</option>
+                        <option value="ready">Exam Ready</option>
+                      </select>
                       <span className="font-mono text-sm font-bold text-amber-500 tabular-nums">
                         {daysLeft >= 0 ? `${daysLeft}d left` : 'Past'}
                       </span>
@@ -771,7 +907,11 @@ export const StudyView: React.FC<StudyViewProps> = ({
               {bundle.homework.map((hw) => (
                 <div key={hw.id} className="py-3 flex items-center justify-between gap-3">
                   <div>
-                    <div className={`text-sm font-medium ${hw.completed ? 'line-through text-zinc-400' : ''}`}>
+                    <div
+                      className={`text-sm font-medium ${
+                        hw.completed ? 'line-through text-zinc-400' : ''
+                      }`}
+                    >
                       {hw.title}
                     </div>
                     <div className="text-xs text-zinc-500">
@@ -805,28 +945,102 @@ export const StudyView: React.FC<StudyViewProps> = ({
         </div>
       )}
 
-      {tab === 'journal' && (
-        <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#131519] divide-y divide-zinc-200 dark:divide-zinc-800">
-          {bundle.studySessions.map((ss) => (
-            <div key={ss.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <div className="text-sm font-medium">
-                  {ss.subjectName} {ss.chapterTitle ? `· ${ss.chapterTitle}` : ''}
-                </div>
-                <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                  {ss.journalStudied || ss.journalLearned || ss.taskTitle || 'Recorded study block'}
-                </p>
+      {tab === 'journal' && (() => {
+        const weekCutoff = addDays(todayStr, -6);
+        const filteredSessions = bundle.studySessions.filter((ss) => {
+          if (jSubjectFilter !== 'all' && ss.subjectName !== jSubjectFilter) return false;
+          if (jDateScope === 'today' && ss.date !== todayStr) return false;
+          if (jDateScope === '7d' && ss.date < weekCutoff) return false;
+          if (jSearch.trim()) {
+            const q = jSearch.toLowerCase();
+            const hay = `${ss.subjectName} ${ss.chapterTitle} ${ss.topicTitle || ''} ${ss.taskTitle} ${ss.journalStudied} ${ss.journalLearned}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+        const totalFilteredMins = Math.round(
+          filteredSessions.reduce((acc, s) => acc + s.durationSeconds, 0) / 60
+        );
+        const subjectChoices = Array.from(new Set(bundle.studySessions.map((s) => s.subjectName))).filter(Boolean);
+
+        return (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#131519] p-4">
+              <div className="flex flex-wrap items-center gap-2.5 flex-1">
+                <input
+                  type="text"
+                  value={jSearch}
+                  onChange={(e) => setJSearch(e.target.value)}
+                  placeholder="Search study logs..."
+                  aria-label="Search study logs"
+                  className="min-w-[180px] flex-1 min-h-[38px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-xs"
+                />
+                <select
+                  value={jSubjectFilter}
+                  onChange={(e) => setJSubjectFilter(e.target.value)}
+                  aria-label="Filter study logs by subject"
+                  className="min-h-[38px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-xs"
+                >
+                  <option value="all">All Subjects</option>
+                  {subjectChoices.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={jDateScope}
+                  onChange={(e) => setJDateScope(e.target.value as 'all' | 'today' | '7d')}
+                  aria-label="Filter study logs by date range"
+                  className="min-h-[38px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-xs"
+                >
+                  <option value="all">All Time</option>
+                  <option value="today">Today</option>
+                  <option value="7d">Last 7 Days</option>
+                </select>
               </div>
-              <div className="text-right font-mono text-xs tabular-nums text-zinc-500">
-                <div className="text-sm font-semibold text-indigo-500">
-                  {formatDurationMinutes(Math.round(ss.durationSeconds / 60))}
-                </div>
-                <div>{ss.date}</div>
-              </div>
+              <span className="font-mono text-xs font-semibold text-indigo-500 tabular-nums shrink-0">
+                {filteredSessions.length} sessions · {formatDurationMinutes(totalFilteredMins)}
+              </span>
             </div>
-          ))}
-        </div>
-      )}
+
+            <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#131519] divide-y divide-zinc-200 dark:divide-zinc-800">
+              {filteredSessions.length === 0 ? (
+                <p className="p-6 text-center text-xs text-zinc-500">
+                  No study sessions match the selected filters.
+                </p>
+              ) : (
+                filteredSessions.map((ss) => (
+                  <div
+                    key={ss.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div>
+                      <div className="text-sm font-medium">
+                        {ss.subjectName}
+                        {ss.chapterTitle ? ` · ${ss.chapterTitle}` : ''}
+                        {ss.topicTitle ? ` · ${ss.topicTitle}` : ''}
+                      </div>
+                      <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                        {ss.journalStudied || ss.journalLearned || ss.taskTitle || 'Recorded study block'}
+                        {ss.pausedDurationSeconds && ss.pausedDurationSeconds > 0
+                          ? ` · Paused ${formatClockSeconds(ss.pausedDurationSeconds)}`
+                          : ''}
+                      </p>
+                    </div>
+                    <div className="text-right font-mono text-xs tabular-nums text-zinc-500">
+                      <div className="text-sm font-semibold text-indigo-500">
+                        {formatClockSeconds(ss.durationSeconds)}
+                      </div>
+                      <div>{ss.date}</div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

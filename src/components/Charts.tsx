@@ -162,9 +162,10 @@ export const ActivityHeatmap: React.FC<{
   minutesByDate: Record<string, number>;
   selectedDate: string | null;
   onSelectDate: (date: string) => void;
-}> = ({ todayStr, minutesByDate, selectedDate, onSelectDate }) => {
-  const weeks = 12;
-  const totalDays = weeks * 7;
+  weeks?: number;
+}> = ({ todayStr, minutesByDate, selectedDate, onSelectDate, weeks = 12 }) => {
+  const safeWeeks = Math.max(4, Math.min(52, weeks));
+  const totalDays = safeWeeks * 7;
   const startDate = addDays(todayStr, -(totalDays - 1));
   const cells = Array.from({ length: totalDays }, (_, i) => {
     const date = addDays(startDate, i);
@@ -182,7 +183,11 @@ export const ActivityHeatmap: React.FC<{
 
   return (
     <div className="w-full overflow-x-auto">
-      <div className="grid grid-flow-col grid-rows-7 gap-1.5 min-w-[420px]">
+      <div
+        className={`grid grid-flow-col grid-rows-7 ${
+          safeWeeks > 20 ? 'gap-[2px] min-w-[480px]' : 'gap-1 min-w-[360px]'
+        }`}
+      >
         {cells.map((c) => (
           <button
             key={c.date}
@@ -190,14 +195,16 @@ export const ActivityHeatmap: React.FC<{
             onClick={() => onSelectDate(c.date)}
             title={`${c.date}: ${formatDurationMinutes(c.mins)}`}
             aria-label={`${c.date}: ${c.mins} active minutes`}
-            className={`h-4 w-4 sm:h-5 sm:w-5 rounded-[4px] transition-transform hover:scale-110 ${getLevelClass(
+            className={`${
+              safeWeeks > 20 ? 'w-full aspect-square max-w-[13px]' : 'h-4 w-4 sm:h-5 sm:w-5'
+            } rounded-[2px] transition-transform hover:scale-110 ${getLevelClass(
               c.mins
             )} ${selectedDate === c.date ? 'ring-2 ring-[var(--accent)] ring-offset-1 dark:ring-offset-zinc-900' : ''}`}
           />
         ))}
       </div>
       <div className="mt-3 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-        <span>Last {weeks} weeks (click any square to inspect)</span>
+        <span>Last {safeWeeks} weeks (click any square to inspect)</span>
         <div className="flex items-center gap-1.5">
           <span>Less</span>
           <span className="h-3 w-3 rounded-[3px] bg-zinc-200/70 dark:bg-zinc-800/80" />

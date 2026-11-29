@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Share2, Trash2 } from 'lucide-react';
 import type { DashboardBundle, WeeklyGoal } from '../types/focuslock';
 import {
   addDays,
@@ -9,6 +9,7 @@ import {
   toDateKey,
 } from '../utils/logic';
 import { StudyExerciseBarChart } from '../components/Charts';
+import { shareContentNative } from '../services/nativeBridge';
 
 interface WeeklyOverviewViewProps {
   bundle: DashboardBundle;
@@ -131,6 +132,21 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              shareContentNative(
+                `FOCUSLOCK Weekly Overview (${weekDates[0]} to ${weekDates[6]})`,
+                `Study: ${overview.totalStudyHours}h (${overview.totalStudySessions} sessions)\nExercise: ${overview.totalExerciseHours}h (${overview.totalExerciseSessions} sessions)\nCombined: ${overview.combinedHours}h\nMissions Completed: ${overview.completedTasks}/${overview.totalScheduledTasks}`
+              )
+            }
+            aria-label="Share weekly summary"
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#131519] px-3 text-xs font-medium"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            Share
+          </button>
         </div>
       </div>
 

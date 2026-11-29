@@ -26,7 +26,7 @@ import {
   generateAiWeeklyReview,
   runFocusAiChat,
 } from './src/server/ai.ts';
-import { toDateKey } from './src/utils/logic.ts';
+import { evaluateTaskVerification, toDateKey } from './src/utils/logic.ts';
 
 ensureDemoWorkspace();
 
@@ -176,6 +176,8 @@ app.delete('/api/account', resolveWorkspaceUser, (req: AuthedRequest, res) => {
     db.prepare('DELETE FROM personal_goals WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM challenges WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM life_entries WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM journal_entries WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM calendar_events WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM evidence_files WHERE user_id = ?').run(userId);
     seedWorkspaceForUser(userId, 'Alex Rivera', 'workspace@focuslock.app');
     res.json({ reset: true, bundle: getDashboardBundle(userId) });
@@ -201,19 +203,37 @@ app.post('/api/tasks', resolveWorkspaceUser, (req: AuthedRequest, res) => {
   const requiresPhoto =
     req.body?.requiresPhoto !== undefined
       ? Boolean(req.body.requiresPhoto)
-      : verificationType === 'photo' || verificationType === 'screenshot';
+      : verificationType === 'photo';
+  const requiresScreenshot =
+    req.body?.requiresScreenshot !== undefined
+      ? Boolean(req.body.requiresScreenshot)
+      : verificationType === 'screenshot';
   const requiresTimer =
     req.body?.requiresTimer !== undefined
       ? Boolean(req.body.requiresTimer)
       : verificationType === 'study_timer' || verificationType === 'exercise_timer';
+  const requiresReflection =
+    req.body?.requiresReflection !== undefined
+      ? Boolean(req.body.requiresReflection)
+      : verificationType === 'reflection';
+
+  const subtasksJson = JSON.stringify(
+    Array.isArray(req.body?.subtasks)
+      ? req.body.subtasks.map((s: { id?: string; title?: string; completed?: boolean }) => ({
+          id: String(s.id || crypto.randomUUID()),
+          title: String(s.title || '').trim(),
+          completed: Boolean(s.completed),
+        })).filter((s: { title: string }) => s.title.length > 0)
+      : []
+  );
 
   db.prepare(
     `INSERT INTO tasks
       (id, user_id, title, description, category, priority, deadline, scheduled_date, start_time,
-       estimated_minutes, recurrence, notes, verification_type, requires_photo, requires_timer,
-       required_timer_minutes, is_required, require_for_focus_unlock, state, weight, sort_order,
-       subject_id, chapter_id, reflection_text, completed_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, ?, ?)`
+       estimated_minutes, recurrence, notes, subtasks_json, verification_type, requires_photo, requires_screenshot,
+       requires_timer, required_timer_minutes, requires_reflection, is_required, require_for_focus_unlock,
+       state, weight, sort_order, subject_id, chapter_id, reflection_text, completed_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
   ).run(
     id,
     userId,
@@ -227,10 +247,13 @@ app.post('/api/tasks', resolveWorkspaceUser, (req: AuthedRequest, res) => {
     Math.max(5, Number(req.body?.estimatedMinutes || 30)),
     String(req.body?.recurrence || 'none'),
     String(req.body?.notes || ''),
+    subtasksJson,
     verificationType,
     requiresPhoto ? 1 : 0,
+    requiresScreenshot ? 1 : 0,
     requiresTimer ? 1 : 0,
-    Math.max(0, Number(req.body?.requiredTimerMinutes || 0)),
+    requiresTimer ? Math.max(1, Number(req.body?.requiredTimerMinutes || 25)) : 0,
+    requiresReflection ? 1 : 0,
     req.body?.isRequired === false ? 0 : 1,
     req.body?.requireForFocusUnlock === false ? 0 : 1,
     String(req.body?.state || 'not_started'),
@@ -238,6 +261,7 @@ app.post('/api/tasks', resolveWorkspaceUser, (req: AuthedRequest, res) => {
     Number(req.body?.sortOrder || 0),
     req.body?.subjectId ? String(req.body.subjectId) : null,
     req.body?.chapterId ? String(req.body.chapterId) : null,
+    String(req.body?.reflectionText || ''),
     now,
     now
   );
@@ -248,45 +272,62 @@ app.post('/api/tasks', resolveWorkspaceUser, (req: AuthedRequest, res) => {
 app.patch('/api/tasks/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
   const userId = req.workspaceUserId!;
   const taskId = String(req.params.id);
-  const existing = db
-    .prepare('SELECT * FROM tasks WHERE id = ? AND user_id = ?')
-    .get(taskId, userId) as Record<string, string | number | null> | undefined;
+  const bundle = getDashboardBundle(userId);
+  const existingTask = bundle.tasks.find((t) => t.id === taskId);
 
-  if (!existing) {
+  if (!existingTask) {
     res.status(404).json({ error: 'Task not found.' });
     return;
   }
 
-  const nextState = req.body?.state !== undefined ? String(req.body.state) : String(existing.state);
+  const nextState = req.body?.state !== undefined ? String(req.body.state) : existingTask.state;
+  const nextVerificationType =
+    req.body?.verificationType !== undefined
+      ? (String(req.body.verificationType) as typeof existingTask.verificationType)
+      : existingTask.verificationType;
   const nextRequiresPhoto =
-    req.body?.requiresPhoto !== undefined ? Boolean(req.body.requiresPhoto) : Boolean(existing.requires_photo);
-
-  // Enforce Proof Mode verification rule on server
-  if (nextState === 'completed' && nextRequiresPhoto) {
-    const ev = db
-      .prepare('SELECT id FROM evidence_files WHERE task_id = ? AND user_id = ?')
-      .get(taskId, userId);
-    if (!ev) {
-      res.status(400).json({
-        error: 'Proof Mode requires photo or screenshot evidence before marking this mission complete.',
-      });
-      return;
-    }
-  }
-
+    req.body?.requiresPhoto !== undefined ? Boolean(req.body.requiresPhoto) : existingTask.requiresPhoto;
+  const nextRequiresScreenshot =
+    req.body?.requiresScreenshot !== undefined
+      ? Boolean(req.body.requiresScreenshot)
+      : existingTask.requiresScreenshot;
   const nextRequiresTimer =
-    req.body?.requiresTimer !== undefined ? Boolean(req.body.requiresTimer) : Boolean(existing.requires_timer);
-  const minTimerSecs = Number(existing.required_timer_minutes ?? 0) * 60;
-  if (nextState === 'completed' && nextRequiresTimer && minTimerSecs > 0 && req.body?.bypassTimerCheck !== true) {
-    const logged = db
-      .prepare('SELECT COALESCE(SUM(duration_seconds), 0) AS total FROM study_sessions WHERE task_id = ? AND user_id = ?')
-      .get(taskId, userId) as { total: number };
-    const focusLogged = db
-      .prepare('SELECT COALESCE(SUM(actual_focus_seconds), 0) AS total FROM focus_sessions WHERE user_id = ? AND date = ?')
-      .get(userId, String(existing.scheduled_date)) as { total: number };
-    if ((logged?.total || 0) < minTimerSecs && (focusLogged?.total || 0) < minTimerSecs) {
+    req.body?.requiresTimer !== undefined ? Boolean(req.body.requiresTimer) : existingTask.requiresTimer;
+  const nextRequiredTimerMinutes =
+    req.body?.requiredTimerMinutes !== undefined
+      ? Math.max(0, Number(req.body.requiredTimerMinutes))
+      : existingTask.requiredTimerMinutes;
+  const nextRequiresReflection =
+    req.body?.requiresReflection !== undefined
+      ? Boolean(req.body.requiresReflection)
+      : existingTask.requiresReflection;
+  const nextReflectionText =
+    req.body?.reflectionText !== undefined ? String(req.body.reflectionText) : existingTask.reflectionText;
+
+  const candidateTask = {
+    ...existingTask,
+    verificationType: nextVerificationType,
+    requiresPhoto: nextRequiresPhoto,
+    requiresScreenshot: nextRequiresScreenshot,
+    requiresTimer: nextRequiresTimer,
+    requiredTimerMinutes: nextRequiredTimerMinutes,
+    requiresReflection: nextRequiresReflection,
+    reflectionText: nextReflectionText,
+    state: nextState as typeof existingTask.state,
+  };
+
+  if (nextState === 'completed') {
+    const verification = evaluateTaskVerification(
+      candidateTask,
+      bundle.studySessions,
+      bundle.exerciseSessions,
+      bundle.evidence,
+      bundle.focusSessions
+    );
+    if (!verification.allSatisfied) {
       res.status(400).json({
-        error: `Timer verification requires at least ${existing.required_timer_minutes} minutes of active timer time.`,
+        error: `Cannot mark completed yet: ${verification.missingRequirements.join(', ')}.`,
+        missingRequirements: verification.missingRequirements,
       });
       return;
     }
@@ -294,40 +335,63 @@ app.patch('/api/tasks/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
 
   const now = new Date().toISOString();
   const completedAt =
-    nextState === 'completed' ? String(existing.completed_at || now) : null;
+    nextState === 'completed' ? String(existingTask.completedAt || now) : null;
+
+  const nextSubtasksJson =
+    req.body?.subtasks !== undefined
+      ? JSON.stringify(
+          Array.isArray(req.body.subtasks)
+            ? req.body.subtasks.map((s: { id?: string; title?: string; completed?: boolean }) => ({
+                id: String(s.id || crypto.randomUUID()),
+                title: String(s.title || '').trim(),
+                completed: Boolean(s.completed),
+              })).filter((s: { title: string }) => s.title.length > 0)
+            : []
+        )
+      : JSON.stringify(existingTask.subtasks || []);
 
   db.prepare(
     `UPDATE tasks SET
       title = ?, description = ?, category = ?, priority = ?, deadline = ?,
       scheduled_date = ?, start_time = ?, estimated_minutes = ?, recurrence = ?,
-      notes = ?, verification_type = ?, requires_photo = ?, requires_timer = ?,
-      required_timer_minutes = ?, is_required = ?, require_for_focus_unlock = ?,
+      notes = ?, subtasks_json = ?, verification_type = ?, requires_photo = ?, requires_screenshot = ?,
+      requires_timer = ?, required_timer_minutes = ?, requires_reflection = ?,
+      is_required = ?, require_for_focus_unlock = ?,
       state = ?, weight = ?, sort_order = ?, subject_id = ?, chapter_id = ?,
       reflection_text = ?, completed_at = ?, updated_at = ?
      WHERE id = ? AND user_id = ?`
   ).run(
-    req.body?.title !== undefined ? String(req.body.title) : existing.title,
-    req.body?.description !== undefined ? String(req.body.description) : existing.description,
-    req.body?.category !== undefined ? String(req.body.category) : existing.category,
-    req.body?.priority !== undefined ? String(req.body.priority) : existing.priority,
-    req.body?.deadline !== undefined ? (req.body.deadline ? String(req.body.deadline) : null) : existing.deadline,
-    req.body?.scheduledDate !== undefined ? String(req.body.scheduledDate) : existing.scheduled_date,
-    req.body?.startTime !== undefined ? (req.body.startTime ? String(req.body.startTime) : null) : existing.start_time,
-    req.body?.estimatedMinutes !== undefined ? Number(req.body.estimatedMinutes) : existing.estimated_minutes,
-    req.body?.recurrence !== undefined ? String(req.body.recurrence) : existing.recurrence,
-    req.body?.notes !== undefined ? String(req.body.notes) : existing.notes,
-    req.body?.verificationType !== undefined ? String(req.body.verificationType) : existing.verification_type,
+    req.body?.title !== undefined ? String(req.body.title) : existingTask.title,
+    req.body?.description !== undefined ? String(req.body.description) : existingTask.description,
+    req.body?.category !== undefined ? String(req.body.category) : existingTask.category,
+    req.body?.priority !== undefined ? String(req.body.priority) : existingTask.priority,
+    req.body?.deadline !== undefined ? (req.body.deadline ? String(req.body.deadline) : null) : existingTask.deadline,
+    req.body?.scheduledDate !== undefined ? String(req.body.scheduledDate) : existingTask.scheduledDate,
+    req.body?.startTime !== undefined ? (req.body.startTime ? String(req.body.startTime) : null) : existingTask.startTime,
+    req.body?.estimatedMinutes !== undefined ? Number(req.body.estimatedMinutes) : existingTask.estimatedMinutes,
+    req.body?.recurrence !== undefined ? String(req.body.recurrence) : existingTask.recurrence,
+    req.body?.notes !== undefined ? String(req.body.notes) : existingTask.notes,
+    nextSubtasksJson,
+    nextVerificationType,
     nextRequiresPhoto ? 1 : 0,
+    nextRequiresScreenshot ? 1 : 0,
     nextRequiresTimer ? 1 : 0,
-    req.body?.requiredTimerMinutes !== undefined ? Number(req.body.requiredTimerMinutes) : existing.required_timer_minutes,
-    req.body?.isRequired !== undefined ? (req.body.isRequired ? 1 : 0) : existing.is_required,
-    req.body?.requireForFocusUnlock !== undefined ? (req.body.requireForFocusUnlock ? 1 : 0) : existing.require_for_focus_unlock,
+    nextRequiredTimerMinutes,
+    nextRequiresReflection ? 1 : 0,
+    req.body?.isRequired !== undefined ? (req.body.isRequired ? 1 : 0) : existingTask.isRequired ? 1 : 0,
+    req.body?.requireForFocusUnlock !== undefined
+      ? req.body.requireForFocusUnlock
+        ? 1
+        : 0
+      : existingTask.requireForFocusUnlock
+        ? 1
+        : 0,
     nextState,
-    req.body?.weight !== undefined ? Number(req.body.weight) : existing.weight,
-    req.body?.sortOrder !== undefined ? Number(req.body.sortOrder) : existing.sort_order,
-    req.body?.subjectId !== undefined ? req.body.subjectId : existing.subject_id,
-    req.body?.chapterId !== undefined ? req.body.chapterId : existing.chapter_id,
-    req.body?.reflectionText !== undefined ? String(req.body.reflectionText) : existing.reflection_text,
+    req.body?.weight !== undefined ? Number(req.body.weight) : existingTask.weight,
+    req.body?.sortOrder !== undefined ? Number(req.body.sortOrder) : existingTask.sortOrder,
+    req.body?.subjectId !== undefined ? req.body.subjectId : existingTask.subjectId,
+    req.body?.chapterId !== undefined ? req.body.chapterId : existingTask.chapterId,
+    nextReflectionText,
     completedAt,
     now,
     taskId,
@@ -335,6 +399,60 @@ app.patch('/api/tasks/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
   );
 
   res.json({ bundle: getDashboardBundle(userId) });
+});
+
+app.post('/api/tasks/:id/duplicate', resolveWorkspaceUser, (req: AuthedRequest, res) => {
+  const userId = req.workspaceUserId!;
+  const taskId = String(req.params.id);
+  const existingTask = getDashboardBundle(userId).tasks.find((t) => t.id === taskId);
+  if (!existingTask) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  const newId = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const resetSubtasks = (existingTask.subtasks || []).map((s) => ({
+    id: crypto.randomUUID(),
+    title: s.title,
+    completed: false,
+  }));
+  db.prepare(
+    `INSERT INTO tasks
+      (id, user_id, title, description, category, priority, deadline, scheduled_date, start_time,
+       estimated_minutes, recurrence, notes, subtasks_json, verification_type, requires_photo, requires_screenshot,
+       requires_timer, required_timer_minutes, requires_reflection, is_required, require_for_focus_unlock,
+       state, weight, sort_order, subject_id, chapter_id, reflection_text, completed_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_started', ?, ?, ?, ?, '', NULL, ?, ?)`
+  ).run(
+    newId,
+    userId,
+    `${existingTask.title} (Copy)`,
+    existingTask.description,
+    existingTask.category,
+    existingTask.priority,
+    existingTask.deadline,
+    req.body?.scheduledDate ? String(req.body.scheduledDate) : existingTask.scheduledDate,
+    existingTask.startTime,
+    existingTask.estimatedMinutes,
+    existingTask.recurrence,
+    existingTask.notes,
+    JSON.stringify(resetSubtasks),
+    existingTask.verificationType,
+    existingTask.requiresPhoto ? 1 : 0,
+    existingTask.requiresScreenshot ? 1 : 0,
+    existingTask.requiresTimer ? 1 : 0,
+    existingTask.requiredTimerMinutes,
+    existingTask.requiresReflection ? 1 : 0,
+    existingTask.isRequired ? 1 : 0,
+    existingTask.requireForFocusUnlock ? 1 : 0,
+    existingTask.weight,
+    existingTask.sortOrder + 1,
+    existingTask.subjectId,
+    existingTask.chapterId,
+    now,
+    now
+  );
+  res.status(201).json({ id: newId, bundle: getDashboardBundle(userId) });
 });
 
 app.post('/api/tasks/reorder', resolveWorkspaceUser, (req: AuthedRequest, res) => {
@@ -349,7 +467,11 @@ app.post('/api/tasks/reorder', resolveWorkspaceUser, (req: AuthedRequest, res) =
 
 app.delete('/api/tasks/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
   const userId = req.workspaceUserId!;
-  db.prepare('DELETE FROM tasks WHERE id = ? AND user_id = ?').run(String(req.params.id), userId);
+  const info = db.prepare('DELETE FROM tasks WHERE id = ? AND user_id = ?').run(String(req.params.id), userId);
+  if (info.changes === 0) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
   res.json({ bundle: getDashboardBundle(userId) });
 });
 
@@ -379,6 +501,13 @@ app.post('/api/study/chapters', resolveWorkspaceUser, (req: AuthedRequest, res) 
     res.status(400).json({ error: 'Subject and chapter title are required.' });
     return;
   }
+  const ownedSubject = db
+    .prepare('SELECT id FROM study_subjects WHERE id = ? AND user_id = ?')
+    .get(subjectId, userId);
+  if (!ownedSubject) {
+    res.status(404).json({ error: 'Subject not found.' });
+    return;
+  }
   db.prepare(
     'INSERT INTO study_chapters (id, subject_id, user_id, title, notes) VALUES (?, ?, ?, ?, ?)'
   ).run(crypto.randomUUID(), subjectId, userId, title, String(req.body?.notes || ''));
@@ -391,6 +520,13 @@ app.post('/api/study/topics', resolveWorkspaceUser, (req: AuthedRequest, res) =>
   const title = String(req.body?.title || '').trim();
   if (!chapterId || !title) {
     res.status(400).json({ error: 'Chapter and topic title are required.' });
+    return;
+  }
+  const ownedChapter = db
+    .prepare('SELECT id FROM study_chapters WHERE id = ? AND user_id = ?')
+    .get(chapterId, userId);
+  if (!ownedChapter) {
+    res.status(404).json({ error: 'Chapter not found.' });
     return;
   }
   db.prepare(
@@ -455,6 +591,31 @@ app.post('/api/study/exams', resolveWorkspaceUser, (req: AuthedRequest, res) => 
   res.status(201).json({ bundle: getDashboardBundle(userId) });
 });
 
+app.patch('/api/study/exams/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
+  const userId = req.workspaceUserId!;
+  const id = String(req.params.id);
+  const existing = db
+    .prepare('SELECT * FROM exams WHERE id = ? AND user_id = ?')
+    .get(id, userId) as Record<string, string> | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Exam not found.' });
+    return;
+  }
+  db.prepare(
+    `UPDATE exams SET name = ?, exam_date = ?, syllabus_summary = ?, priority = ?, prep_status = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(
+    req.body?.name !== undefined ? String(req.body.name).trim() || existing.name : existing.name,
+    req.body?.examDate !== undefined ? String(req.body.examDate) : existing.exam_date,
+    req.body?.syllabusSummary !== undefined ? String(req.body.syllabusSummary) : existing.syllabus_summary,
+    req.body?.priority !== undefined ? String(req.body.priority) : existing.priority,
+    req.body?.prepStatus !== undefined ? String(req.body.prepStatus) : existing.prep_status,
+    id,
+    userId
+  );
+  res.json({ bundle: getDashboardBundle(userId) });
+});
+
 app.delete('/api/study/exams/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
   const userId = req.workspaceUserId!;
   db.prepare('DELETE FROM exams WHERE id = ? AND user_id = ?').run(String(req.params.id), userId);
@@ -502,6 +663,8 @@ app.patch('/api/study/homework/:id', resolveWorkspaceUser, (req: AuthedRequest, 
 app.post('/api/study/sessions', resolveWorkspaceUser, (req: AuthedRequest, res) => {
   const userId = req.workspaceUserId!;
   const durationSeconds = Math.max(1, Math.round(Number(req.body?.durationSeconds || 0)));
+  const pausedDurationSeconds = Math.max(0, Math.round(Number(req.body?.pausedDurationSeconds || 0)));
+  const sessionStatus = req.body?.sessionStatus === 'cancelled' ? 'cancelled' : 'completed';
   const clientSessionKey = String(req.body?.clientSessionKey || crypto.randomUUID());
 
   // Duplicate session prevention via unique (user_id, client_session_key)
@@ -515,13 +678,15 @@ app.post('/api/study/sessions', resolveWorkspaceUser, (req: AuthedRequest, res) 
 
   const now = new Date().toISOString();
   const date = String(req.body?.date || toDateKey(new Date()));
+  const taskId = req.body?.taskId ? String(req.body.taskId) : null;
 
   db.prepare(
     `INSERT INTO study_sessions
-      (id, user_id, subject_id, subject_name, chapter_id, chapter_title, task_id, task_title,
-       duration_seconds, date, started_at, ended_at, journal_studied, journal_completed_chapter,
+      (id, user_id, subject_id, subject_name, chapter_id, chapter_title, topic_id, topic_title,
+       task_id, task_title, duration_seconds, paused_duration_seconds, session_status,
+       date, started_at, ended_at, journal_studied, journal_completed_chapter,
        journal_learned, journal_needs_revision, client_session_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     crypto.randomUUID(),
     userId,
@@ -529,9 +694,13 @@ app.post('/api/study/sessions', resolveWorkspaceUser, (req: AuthedRequest, res) 
     String(req.body?.subjectName || 'General Study'),
     req.body?.chapterId ? String(req.body.chapterId) : null,
     String(req.body?.chapterTitle || ''),
-    req.body?.taskId ? String(req.body.taskId) : null,
+    req.body?.topicId ? String(req.body.topicId) : null,
+    String(req.body?.topicTitle || ''),
+    taskId,
     String(req.body?.taskTitle || ''),
     durationSeconds,
+    pausedDurationSeconds,
+    sessionStatus,
     date,
     String(req.body?.startedAt || now),
     String(req.body?.endedAt || now),
@@ -542,6 +711,37 @@ app.post('/api/study/sessions', resolveWorkspaceUser, (req: AuthedRequest, res) 
     clientSessionKey
   );
 
+  // Sync linked task status without bypassing any remaining evidence/reflection requirements
+  if (taskId && sessionStatus === 'completed') {
+    const bundleAfter = getDashboardBundle(userId);
+    const linkedTask = bundleAfter.tasks.find((t) => t.id === taskId);
+    if (linkedTask && linkedTask.state !== 'completed') {
+      const ev = evaluateTaskVerification(
+        linkedTask,
+        bundleAfter.studySessions,
+        bundleAfter.exerciseSessions,
+        bundleAfter.evidence,
+        bundleAfter.focusSessions
+      );
+      if (req.body?.completeTask && ev.allSatisfied) {
+        db.prepare('UPDATE tasks SET state = ?, completed_at = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+          'completed',
+          now,
+          now,
+          taskId,
+          userId
+        );
+      } else if (linkedTask.state === 'not_started') {
+        db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+          'in_progress',
+          now,
+          taskId,
+          userId
+        );
+      }
+    }
+  }
+
   res.status(201).json({ bundle: getDashboardBundle(userId) });
 });
 
@@ -550,6 +750,8 @@ app.post('/api/study/sessions', resolveWorkspaceUser, (req: AuthedRequest, res) 
 app.post('/api/exercise/sessions', resolveWorkspaceUser, (req: AuthedRequest, res) => {
   const userId = req.workspaceUserId!;
   const durationSeconds = Math.max(1, Math.round(Number(req.body?.durationSeconds || 0)));
+  const pausedDurationSeconds = Math.max(0, Math.round(Number(req.body?.pausedDurationSeconds || 0)));
+  const sessionStatus = req.body?.sessionStatus === 'cancelled' ? 'cancelled' : 'completed';
   const clientSessionKey = String(req.body?.clientSessionKey || crypto.randomUUID());
 
   const existing = db
@@ -561,15 +763,22 @@ app.post('/api/exercise/sessions', resolveWorkspaceUser, (req: AuthedRequest, re
   }
 
   const now = new Date().toISOString();
+  const taskId = req.body?.taskId ? String(req.body.taskId) : null;
+
   db.prepare(
     `INSERT INTO exercise_sessions
-      (id, user_id, category, duration_seconds, date, started_at, ended_at, notes, intensity, client_session_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      (id, user_id, task_id, task_title, category, duration_seconds, paused_duration_seconds,
+       session_status, date, started_at, ended_at, notes, intensity, client_session_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     crypto.randomUUID(),
     userId,
+    taskId,
+    String(req.body?.taskTitle || ''),
     String(req.body?.category || 'Walking'),
     durationSeconds,
+    pausedDurationSeconds,
+    sessionStatus,
     String(req.body?.date || toDateKey(new Date())),
     String(req.body?.startedAt || now),
     String(req.body?.endedAt || now),
@@ -577,6 +786,36 @@ app.post('/api/exercise/sessions', resolveWorkspaceUser, (req: AuthedRequest, re
     String(req.body?.intensity || 'moderate'),
     clientSessionKey
   );
+
+  if (taskId && sessionStatus === 'completed') {
+    const bundleAfter = getDashboardBundle(userId);
+    const linkedTask = bundleAfter.tasks.find((t) => t.id === taskId);
+    if (linkedTask && linkedTask.state !== 'completed') {
+      const ev = evaluateTaskVerification(
+        linkedTask,
+        bundleAfter.studySessions,
+        bundleAfter.exerciseSessions,
+        bundleAfter.evidence,
+        bundleAfter.focusSessions
+      );
+      if (req.body?.completeTask && ev.allSatisfied) {
+        db.prepare('UPDATE tasks SET state = ?, completed_at = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+          'completed',
+          now,
+          now,
+          taskId,
+          userId
+        );
+      } else if (linkedTask.state === 'not_started') {
+        db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+          'in_progress',
+          now,
+          taskId,
+          userId
+        );
+      }
+    }
+  }
 
   res.status(201).json({ bundle: getDashboardBundle(userId) });
 });
@@ -590,6 +829,7 @@ app.delete('/api/exercise/sessions/:id', resolveWorkspaceUser, (req: AuthedReque
 app.post('/api/focus/sessions', resolveWorkspaceUser, (req: AuthedRequest, res) => {
   const userId = req.workspaceUserId!;
   const actualFocusSeconds = Math.max(1, Math.round(Number(req.body?.actualFocusSeconds || 0)));
+  const pausedDurationSeconds = Math.max(0, Math.round(Number(req.body?.pausedDurationSeconds || 0)));
   const clientSessionKey = String(req.body?.clientSessionKey || crypto.randomUUID());
 
   const existing = db
@@ -601,17 +841,21 @@ app.post('/api/focus/sessions', resolveWorkspaceUser, (req: AuthedRequest, res) 
   }
 
   const now = new Date().toISOString();
+  const taskId = req.body?.taskId ? String(req.body.taskId) : null;
   db.prepare(
     `INSERT INTO focus_sessions
-      (id, user_id, mode, focus_minutes, break_minutes, actual_focus_seconds, date, started_at, ended_at, label, client_session_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      (id, user_id, task_id, mode, focus_minutes, break_minutes, actual_focus_seconds,
+       paused_duration_seconds, date, started_at, ended_at, label, client_session_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     crypto.randomUUID(),
     userId,
+    taskId,
     String(req.body?.mode || '25/5'),
     Number(req.body?.focusMinutes || 25),
     Number(req.body?.breakMinutes || 5),
     actualFocusSeconds,
+    pausedDurationSeconds,
     String(req.body?.date || toDateKey(new Date())),
     String(req.body?.startedAt || now),
     String(req.body?.endedAt || now),
@@ -619,7 +863,86 @@ app.post('/api/focus/sessions', resolveWorkspaceUser, (req: AuthedRequest, res) 
     clientSessionKey
   );
 
+  if (taskId) {
+    const bundleAfter = getDashboardBundle(userId);
+    const linkedTask = bundleAfter.tasks.find((t) => t.id === taskId);
+    if (linkedTask && linkedTask.state !== 'completed') {
+      const ev = evaluateTaskVerification(
+        linkedTask,
+        bundleAfter.studySessions,
+        bundleAfter.exerciseSessions,
+        bundleAfter.evidence,
+        bundleAfter.focusSessions
+      );
+      if (req.body?.completeTask && ev.allSatisfied) {
+        db.prepare('UPDATE tasks SET state = ?, completed_at = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+          'completed',
+          now,
+          now,
+          taskId,
+          userId
+        );
+      } else if (linkedTask.state === 'not_started') {
+        db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+          'in_progress',
+          now,
+          taskId,
+          userId
+        );
+      }
+    }
+  }
+
   res.status(201).json({ bundle: getDashboardBundle(userId) });
+});
+
+// ---------------- PERSISTENT ACTIVE TIMER ----------------
+
+app.put('/api/timer', resolveWorkspaceUser, (req: AuthedRequest, res) => {
+  const userId = req.workspaceUserId!;
+  const timer = req.body;
+  if (!timer || !timer.id || !timer.kind) {
+    res.status(400).json({ error: 'Valid active timer state is required.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO active_timers
+      (user_id, current_task_id, timer_type, start_timestamp, paused_timestamp,
+       accumulated_active_duration, accumulated_paused_duration, target_duration,
+       current_status, payload_json, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       current_task_id = excluded.current_task_id,
+       timer_type = excluded.timer_type,
+       start_timestamp = excluded.start_timestamp,
+       paused_timestamp = excluded.paused_timestamp,
+       accumulated_active_duration = excluded.accumulated_active_duration,
+       accumulated_paused_duration = excluded.accumulated_paused_duration,
+       target_duration = excluded.target_duration,
+       current_status = excluded.current_status,
+       payload_json = excluded.payload_json,
+       updated_at = excluded.updated_at`
+  ).run(
+    userId,
+    timer.taskId ? String(timer.taskId) : null,
+    String(timer.kind),
+    Number(timer.startedAtMs || Date.now()),
+    timer.pausedAtMs ? Number(timer.pausedAtMs) : null,
+    Number(timer.accumulatedActiveMs || 0),
+    Number(timer.accumulatedPausedMs || 0),
+    Number(timer.targetSeconds || 1500),
+    String(timer.status || 'running'),
+    JSON.stringify(timer),
+    now
+  );
+  res.json({ ok: true });
+});
+
+app.delete('/api/timer', resolveWorkspaceUser, (req: AuthedRequest, res) => {
+  const userId = req.workspaceUserId!;
+  db.prepare('DELETE FROM active_timers WHERE user_id = ?').run(userId);
+  res.json({ ok: true });
 });
 
 // ---------------- HABITS ----------------
@@ -632,20 +955,69 @@ app.post('/api/habits', resolveWorkspaceUser, (req: AuthedRequest, res) => {
     return;
   }
   db.prepare(
-    `INSERT INTO habits (id, user_id, name, category, recurrence, weekdays_json, verification_type, target_per_week, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO habits (id, user_id, name, description, category, recurrence, weekdays_json, verification_type, target_per_week, start_date, end_date, reminder_time, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     crypto.randomUUID(),
     userId,
     name,
+    String(req.body?.description || ''),
     String(req.body?.category || 'Personal'),
     String(req.body?.recurrence || 'daily'),
     JSON.stringify(Array.isArray(req.body?.weekdays) ? req.body.weekdays : [0, 1, 2, 3, 4, 5, 6]),
     String(req.body?.verificationType || 'manual'),
     Math.max(1, Math.min(7, Number(req.body?.targetPerWeek || 7))),
+    req.body?.startDate ? String(req.body.startDate) : null,
+    req.body?.endDate ? String(req.body.endDate) : null,
+    req.body?.reminderTime ? String(req.body.reminderTime) : null,
     new Date().toISOString()
   );
   res.status(201).json({ bundle: getDashboardBundle(userId) });
+});
+
+app.patch('/api/habits/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
+  const userId = req.workspaceUserId!;
+  const habitId = String(req.params.id);
+  const existing = db
+    .prepare('SELECT * FROM habits WHERE id = ? AND user_id = ?')
+    .get(habitId, userId) as Record<string, unknown> | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Habit not found.' });
+    return;
+  }
+  db.prepare(
+    `UPDATE habits SET name = ?, description = ?, category = ?, recurrence = ?, weekdays_json = ?,
+      verification_type = ?, target_per_week = ?, start_date = ?, end_date = ?, reminder_time = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(
+    req.body?.name !== undefined ? String(req.body.name).trim() || String(existing.name) : String(existing.name),
+    req.body?.description !== undefined ? String(req.body.description) : String(existing.description ?? ''),
+    req.body?.category !== undefined ? String(req.body.category) : String(existing.category),
+    req.body?.recurrence !== undefined ? String(req.body.recurrence) : String(existing.recurrence),
+    req.body?.weekdays !== undefined ? JSON.stringify(req.body.weekdays) : String(existing.weekdays_json),
+    req.body?.verificationType !== undefined ? String(req.body.verificationType) : String(existing.verification_type),
+    req.body?.targetPerWeek !== undefined
+      ? Math.max(1, Math.min(7, Number(req.body.targetPerWeek)))
+      : Number(existing.target_per_week),
+    req.body?.startDate !== undefined
+      ? req.body.startDate
+        ? String(req.body.startDate)
+        : null
+      : ((existing.start_date as string | null) ?? null),
+    req.body?.endDate !== undefined
+      ? req.body.endDate
+        ? String(req.body.endDate)
+        : null
+      : ((existing.end_date as string | null) ?? null),
+    req.body?.reminderTime !== undefined
+      ? req.body.reminderTime
+        ? String(req.body.reminderTime)
+        : null
+      : ((existing.reminder_time as string | null) ?? null),
+    habitId,
+    userId
+  );
+  res.json({ bundle: getDashboardBundle(userId) });
 });
 
 app.delete('/api/habits/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
@@ -657,6 +1029,13 @@ app.delete('/api/habits/:id', resolveWorkspaceUser, (req: AuthedRequest, res) =>
 app.post('/api/habits/:id/toggle', resolveWorkspaceUser, (req: AuthedRequest, res) => {
   const userId = req.workspaceUserId!;
   const habitId = String(req.params.id);
+  const ownedHabit = db
+    .prepare('SELECT id FROM habits WHERE id = ? AND user_id = ?')
+    .get(habitId, userId);
+  if (!ownedHabit) {
+    res.status(404).json({ error: 'Habit not found.' });
+    return;
+  }
   const date = String(req.body?.date || toDateKey(new Date()));
   const existing = db
     .prepare('SELECT id, completed FROM habit_logs WHERE habit_id = ? AND user_id = ? AND date = ?')
@@ -836,6 +1215,119 @@ app.delete('/api/life/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
   res.json({ bundle: getDashboardBundle(userId) });
 });
 
+// ---------------- PRIVATE JOURNAL ----------------
+
+app.post('/api/journal', resolveWorkspaceUser, (req: AuthedRequest, res) => {
+  const userId = req.workspaceUserId!;
+  const title = String(req.body?.title || '').trim();
+  const content = String(req.body?.content || '').trim();
+  if (!title && !content) {
+    res.status(400).json({ error: 'Journal title or reflection content is required.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const id = crypto.randomUUID();
+  const tags = Array.isArray(req.body?.tags)
+    ? req.body.tags.map((t: unknown) => String(t).trim()).filter(Boolean)
+    : [];
+  db.prepare(
+    `INSERT INTO journal_entries (id, user_id, title, date, content, mood, tags_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    userId,
+    title || 'Daily Reflection',
+    String(req.body?.date || toDateKey(new Date())),
+    content,
+    String(req.body?.mood || 'focused'),
+    JSON.stringify(tags),
+    now,
+    now
+  );
+  res.status(201).json({ id, bundle: getDashboardBundle(userId) });
+});
+
+app.patch('/api/journal/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
+  const userId = req.workspaceUserId!;
+  const id = String(req.params.id);
+  const existing = db
+    .prepare('SELECT * FROM journal_entries WHERE id = ? AND user_id = ?')
+    .get(id, userId) as Record<string, unknown> | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Journal entry not found.' });
+    return;
+  }
+  const tagsJson = req.body?.tags !== undefined
+    ? JSON.stringify(
+        Array.isArray(req.body.tags)
+          ? req.body.tags.map((t: unknown) => String(t).trim()).filter(Boolean)
+          : []
+      )
+    : String(existing.tags_json || '[]');
+  db.prepare(
+    `UPDATE journal_entries SET title = ?, date = ?, content = ?, mood = ?, tags_json = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(
+    req.body?.title !== undefined ? String(req.body.title) : String(existing.title),
+    req.body?.date !== undefined ? String(req.body.date) : String(existing.date),
+    req.body?.content !== undefined ? String(req.body.content) : String(existing.content),
+    req.body?.mood !== undefined ? String(req.body.mood) : String(existing.mood),
+    tagsJson,
+    new Date().toISOString(),
+    id,
+    userId
+  );
+  res.json({ bundle: getDashboardBundle(userId) });
+});
+
+app.delete('/api/journal/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
+  const userId = req.workspaceUserId!;
+  const info = db.prepare('DELETE FROM journal_entries WHERE id = ? AND user_id = ?').run(String(req.params.id), userId);
+  if (info.changes === 0) {
+    res.status(404).json({ error: 'Journal entry not found.' });
+    return;
+  }
+  res.json({ bundle: getDashboardBundle(userId) });
+});
+
+// ---------------- CALENDAR EVENTS ----------------
+
+app.post('/api/calendar-events', resolveWorkspaceUser, (req: AuthedRequest, res) => {
+  const userId = req.workspaceUserId!;
+  const title = String(req.body?.title || '').trim();
+  if (!title) {
+    res.status(400).json({ error: 'Event title is required.' });
+    return;
+  }
+  const id = crypto.randomUUID();
+  db.prepare(
+    `INSERT INTO calendar_events (id, user_id, title, date, start_time, end_time, category, recurring, notes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    userId,
+    title,
+    String(req.body?.date || toDateKey(new Date())),
+    String(req.body?.startTime || '09:00'),
+    String(req.body?.endTime || '10:00'),
+    String(req.body?.category || 'Personal'),
+    String(req.body?.recurring || 'none'),
+    String(req.body?.notes || ''),
+    new Date().toISOString()
+  );
+  res.status(201).json({ id, bundle: getDashboardBundle(userId) });
+});
+
+app.delete('/api/calendar-events/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
+  const userId = req.workspaceUserId!;
+  const info = db.prepare('DELETE FROM calendar_events WHERE id = ? AND user_id = ?').run(String(req.params.id), userId);
+  if (info.changes === 0) {
+    res.status(404).json({ error: 'Calendar event not found.' });
+    return;
+  }
+  res.json({ bundle: getDashboardBundle(userId) });
+});
+
 // ---------------- PROOF MODE EVIDENCE ----------------
 
 const ALLOWED_IMAGE_MIME: Record<string, string> = {
@@ -843,7 +1335,6 @@ const ALLOWED_IMAGE_MIME: Record<string, string> = {
   'image/jpg': '.jpg',
   'image/png': '.png',
   'image/webp': '.webp',
-  'image/gif': '.gif',
 };
 
 app.post('/api/evidence', resolveWorkspaceUser, async (req: AuthedRequest, res) => {
@@ -857,14 +1348,14 @@ app.post('/api/evidence', resolveWorkspaceUser, async (req: AuthedRequest, res) 
 
   const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=]+)$/);
   if (!match) {
-    res.status(400).json({ error: 'Invalid image format. Upload JPEG, PNG, WebP, or GIF.' });
+    res.status(400).json({ error: 'Invalid image format. Upload JPG, JPEG, PNG, or WebP.' });
     return;
   }
 
   const mimeType = match[1].toLowerCase();
   const ext = ALLOWED_IMAGE_MIME[mimeType];
   if (!ext) {
-    res.status(400).json({ error: 'Unsupported image MIME type.' });
+    res.status(400).json({ error: 'Unsupported image format. Allowed formats: JPG, JPEG, PNG, WebP.' });
     return;
   }
 
@@ -899,9 +1390,11 @@ app.post('/api/evidence', resolveWorkspaceUser, async (req: AuthedRequest, res) 
   }
 
   const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
   db.prepare(
-    `INSERT INTO evidence_files (id, user_id, task_id, habit_id, file_url, mime_type, file_name, kind, ai_analysis, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO evidence_files
+      (id, user_id, task_id, habit_id, file_url, mime_type, file_name, kind, upload_status, ai_analysis, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'uploaded', ?, ?)`
   ).run(
     id,
     userId,
@@ -912,22 +1405,50 @@ app.post('/api/evidence', resolveWorkspaceUser, async (req: AuthedRequest, res) 
     originalName,
     kind,
     aiAnalysis,
-    new Date().toISOString()
+    createdAt
   );
 
-  // If attached to a task, optionally complete it if markComplete=true
-  if (taskId && req.body?.markComplete) {
-    const now = new Date().toISOString();
-    db.prepare('UPDATE tasks SET state = ?, completed_at = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
-      'completed',
-      now,
-      now,
-      taskId,
-      userId
-    );
+  let taskCompleted = false;
+  let missingRequirements: string[] = [];
+
+  if (taskId) {
+    const bundleAfter = getDashboardBundle(userId);
+    const linkedTask = bundleAfter.tasks.find((t) => t.id === taskId);
+    if (linkedTask) {
+      const ev = evaluateTaskVerification(
+        linkedTask,
+        bundleAfter.studySessions,
+        bundleAfter.exerciseSessions,
+        bundleAfter.evidence,
+        bundleAfter.focusSessions
+      );
+      missingRequirements = ev.missingRequirements;
+      if (req.body?.markComplete && ev.allSatisfied) {
+        db.prepare('UPDATE tasks SET state = ?, completed_at = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+          'completed',
+          createdAt,
+          createdAt,
+          taskId,
+          userId
+        );
+        taskCompleted = true;
+      } else if (linkedTask.state === 'not_started') {
+        db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+          'in_progress',
+          createdAt,
+          taskId,
+          userId
+        );
+      }
+    }
   }
 
-  res.status(201).json({ id, bundle: getDashboardBundle(userId) });
+  res.status(201).json({
+    id,
+    taskCompleted,
+    missingRequirements,
+    bundle: getDashboardBundle(userId),
+  });
 });
 
 app.delete('/api/evidence/:id', resolveWorkspaceUser, (req: AuthedRequest, res) => {
@@ -1013,18 +1534,22 @@ app.post('/api/distractions', resolveWorkspaceUser, (req: AuthedRequest, res) =>
     return;
   }
   const date = String(req.body?.date || toDateKey(new Date()));
+  const category = String(req.body?.category || 'Social Media');
+  const notes = String(req.body?.notes || '');
   const minutesSpent = Math.max(0, Number(req.body?.minutesSpent || 0));
   const dailyLimitMinutes = Math.max(5, Number(req.body?.dailyLimitMinutes || 30));
   const focusInterruptions = Math.max(0, Number(req.body?.focusInterruptions || 0));
 
   db.prepare(
-    `INSERT INTO distraction_entries (id, user_id, app_name, date, minutes_spent, daily_limit_minutes, focus_interruptions)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO distraction_entries (id, user_id, app_name, category, notes, date, minutes_spent, daily_limit_minutes, focus_interruptions)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, app_name, date) DO UPDATE SET
+       category = excluded.category,
+       notes = excluded.notes,
        minutes_spent = excluded.minutes_spent,
        daily_limit_minutes = excluded.daily_limit_minutes,
        focus_interruptions = excluded.focus_interruptions`
-  ).run(crypto.randomUUID(), userId, appName, date, minutesSpent, dailyLimitMinutes, focusInterruptions);
+  ).run(crypto.randomUUID(), userId, appName, category, notes, date, minutesSpent, dailyLimitMinutes, focusInterruptions);
 
   res.json({ bundle: getDashboardBundle(userId) });
 });
@@ -1037,23 +1562,49 @@ app.patch('/api/settings', resolveWorkspaceUser, (req: AuthedRequest, res) => {
   const displayName = req.body?.displayName !== undefined ? String(req.body.displayName).trim() || cur.displayName : cur.displayName;
   const notifications = req.body?.notifications ? { ...cur.notifications, ...req.body.notifications } : cur.notifications;
 
+  let nextProfileUrl = cur.profilePictureUrl ?? null;
+  if (req.body?.profilePictureUrl !== undefined) {
+    if (req.body.profilePictureUrl === null || req.body.profilePictureUrl === '') {
+      nextProfileUrl = null;
+    } else {
+      const candidate = String(req.body.profilePictureUrl);
+      if (candidate.startsWith('data:image/') && candidate.length <= 2_200_000) {
+        nextProfileUrl = candidate;
+      } else if (!candidate.startsWith('data:image/')) {
+        res.status(400).json({ error: 'Profile image must be a valid JPG, PNG, or WebP upload.' });
+        return;
+      } else {
+        res.status(400).json({ error: 'Profile image exceeds 1.5 MB size limit.' });
+        return;
+      }
+    }
+  }
+
   db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(displayName, userId);
   db.prepare(
     `UPDATE user_settings SET
-      display_name = ?, theme = ?, accent_color = ?, first_day_of_week = ?,
+      display_name = ?, profile_picture_url = ?, timezone = ?, theme = ?, accent_color = ?, first_day_of_week = ?,
       default_study_minutes = ?, default_pomodoro_focus = ?, default_pomodoro_break = ?,
-      daily_availability_start = ?, daily_availability_end = ?, notifications_json = ?
+      weekly_study_target_hours = ?, weekly_exercise_target_hours = ?,
+      daily_availability_start = ?, daily_availability_end = ?,
+      quiet_hours_start = ?, quiet_hours_end = ?, notifications_json = ?
      WHERE user_id = ?`
   ).run(
     displayName,
+    nextProfileUrl,
+    req.body?.timezone ? String(req.body.timezone) : cur.timezone || 'UTC',
     req.body?.theme === 'light' ? 'light' : req.body?.theme === 'dark' ? 'dark' : cur.theme,
     req.body?.accentColor ? String(req.body.accentColor) : cur.accentColor,
     req.body?.firstDayOfWeek === 'sunday' ? 'sunday' : req.body?.firstDayOfWeek === 'monday' ? 'monday' : cur.firstDayOfWeek,
     req.body?.defaultStudyMinutes !== undefined ? Number(req.body.defaultStudyMinutes) : cur.defaultStudyMinutes,
     req.body?.defaultPomodoroFocus !== undefined ? Number(req.body.defaultPomodoroFocus) : cur.defaultPomodoroFocus,
     req.body?.defaultPomodoroBreak !== undefined ? Number(req.body.defaultPomodoroBreak) : cur.defaultPomodoroBreak,
+    req.body?.weeklyStudyTargetHours !== undefined ? Math.max(0.5, Number(req.body.weeklyStudyTargetHours)) : cur.weeklyStudyTargetHours ?? 15,
+    req.body?.weeklyExerciseTargetHours !== undefined ? Math.max(0.5, Number(req.body.weeklyExerciseTargetHours)) : cur.weeklyExerciseTargetHours ?? 4.5,
     req.body?.dailyAvailabilityStart ? String(req.body.dailyAvailabilityStart) : cur.dailyAvailabilityStart,
     req.body?.dailyAvailabilityEnd ? String(req.body.dailyAvailabilityEnd) : cur.dailyAvailabilityEnd,
+    req.body?.quietHoursStart ? String(req.body.quietHoursStart) : cur.quietHoursStart || '22:30',
+    req.body?.quietHoursEnd ? String(req.body.quietHoursEnd) : cur.quietHoursEnd || '07:00',
     JSON.stringify(notifications),
     userId
   );
@@ -1071,7 +1622,8 @@ app.post('/api/ai/chat', resolveWorkspaceUser, async (req: AuthedRequest, res) =
       return;
     }
     const fastMode = Boolean(req.body?.fastMode);
-    const result = await runFocusAiChat(req.workspaceUserId!, message, fastMode);
+    const includeContext = req.body?.includeContext !== false;
+    const result = await runFocusAiChat(req.workspaceUserId!, message, fastMode, includeContext);
     res.json(result);
   } catch (err) {
     res.status(502).json({
@@ -1084,7 +1636,8 @@ app.post('/api/ai/daily-plan', resolveWorkspaceUser, async (req: AuthedRequest, 
   try {
     const availableHours = Math.max(1, Math.min(16, Number(req.body?.availableHours || 6)));
     const focusGoal = String(req.body?.focusGoal || '');
-    const result = await generateAiDailyPlan(req.workspaceUserId!, availableHours, focusGoal);
+    const includeContext = req.body?.includeContext !== false;
+    const result = await generateAiDailyPlan(req.workspaceUserId!, availableHours, focusGoal, includeContext);
     res.json(result);
   } catch (err) {
     res.status(502).json({

@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { CalendarPlus, FileImage, ListChecks, Send, Sparkles, TrendingUp } from 'lucide-react';
 import { apiRequest } from '../services/api';
-import { toDateKey } from '../utils/logic';
+import { timeToMinutes, toDateKey } from '../utils/logic';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 
 interface AiAssistantViewProps {
   onCreateTasksFromPlan: (
@@ -33,6 +34,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   >([]);
   const [input, setInput] = useState('');
   const [fastMode, setFastMode] = useState(false);
+  const [includeContext, setIncludeContext] = useState(true);
   const [chatLoading, setChatLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,6 +46,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     blocks: Array<{ startTime: string; endTime: string; title: string; category: string; rationale: string }>;
   } | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
+  const [confirmApplyPlan, setConfirmApplyPlan] = useState(false);
 
   // Task Breakdown
   const [breakdownInput, setBreakdownInput] = useState('');
@@ -77,7 +80,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     try {
       const res = await apiRequest<{ reply: string; modelUsed: string }>('/api/ai/chat', {
         method: 'POST',
-        body: JSON.stringify({ message: text, fastMode }),
+        body: JSON.stringify({ message: text, fastMode, includeContext }),
       });
       setMessages((prev) => [
         ...prev,
@@ -127,14 +130,24 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             Grounded strictly in your saved FOCUSLOCK sessions, missions, habits, and syllabus data.
           </p>
         </div>
-        <label className="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={fastMode}
-            onChange={(e) => setFastMode(e.target.checked)}
-          />
-          Fast Lite Mode (gemini-3.1-flash-lite)
-        </label>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={includeContext}
+              onChange={(e) => setIncludeContext(e.target.checked)}
+            />
+            Share Workspace Stats with FOCUS AI
+          </label>
+          <label className="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={fastMode}
+              onChange={(e) => setFastMode(e.target.checked)}
+            />
+            Fast Lite Mode (gemini-3.1-flash-lite)
+          </label>
+        </div>
       </div>
 
       {error && (
@@ -317,7 +330,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                   try {
                     const res = await apiRequest<typeof planResult>('/api/ai/daily-plan', {
                       method: 'POST',
-                      body: JSON.stringify({ availableHours: availHours, focusGoal }),
+                      body: JSON.stringify({ availableHours: availHours, focusGoal, includeContext }),
                     });
                     setPlanResult(res);
                   } catch (err) {
@@ -342,6 +355,15 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                     <span className="font-medium">{b.title}</span>
                   </div>
                 ))}
+                {planResult.blocks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmApplyPlan(true)}
+                    className="w-full min-h-[36px] rounded-xl bg-emerald-600 text-xs font-medium text-white"
+                  >
+                    Apply {planResult.blocks.length} Blocks to Today&apos;s Schedule
+                  </button>
+                )}
               </div>
             )}
           </section>
@@ -409,6 +431,35 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
           </section>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmApplyPlan}
+        title="Apply AI Plan to Schedule?"
+        description={`Create ${planResult?.blocks.length || 0} scheduled mission(s) for today from this AI daily plan?`}
+        confirmLabel="Apply Plan"
+        onCancel={() => setConfirmApplyPlan(false)}
+        onConfirm={async () => {
+          if (!planResult) return;
+          const todayStr = toDateKey(new Date());
+          setConfirmApplyPlan(false);
+          await onCreateTasksFromPlan(
+            planResult.blocks.map((b) => {
+              const startMin = timeToMinutes(b.startTime || '09:00');
+              const endMin = timeToMinutes(b.endTime || '09:30');
+              const dur = Math.max(15, Math.min(240, endMin > startMin ? endMin - startMin : 45));
+              return {
+                title: b.title,
+                category: b.category || 'Studying',
+                estimatedMinutes: dur,
+                priority: 'medium',
+                verificationType: 'manual',
+                scheduledDate: todayStr,
+                startTime: b.startTime,
+              };
+            })
+          );
+        }}
+      />
     </div>
   );
 };

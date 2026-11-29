@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FOCUSLOCK</string>
+    <string name="title_activity_main">FOCUSLOCK</string>
+    <string name="package_name">com.focuslock.app</string>
+    <string name="custom_url_scheme">com.focuslock.app</string>
+    <string name="accessibility_service_description">Monitors foreground app switches so FOCUSLOCK can restrict selected distracting apps until required daily missions are completed.</string>
+</resources>

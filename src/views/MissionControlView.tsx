@@ -25,8 +25,10 @@ import {
   calculateDailyProgress,
   calculateHabitStreaks,
   calculateTimerElapsedSeconds,
+  calculateTimerPausedSeconds,
   calculateWeeklyOverview,
   evaluateFocusLockStatus,
+  evaluateTaskVerification,
   formatClockSeconds,
   formatDurationMinutes,
   getWeekDates,
@@ -47,6 +49,7 @@ interface MissionControlViewProps {
   onReorderTask: (taskId: string, direction: 'up' | 'down') => void;
   onOpenProofMode: (task: Task) => void;
   onStartTaskTimer: (task: Task) => void;
+  onSaveReflection: (taskId: string, reflectionText: string) => Promise<void>;
   onToggleHabitToday: (habitId: string) => void;
 }
 
@@ -63,6 +66,7 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
   onReorderTask,
   onOpenProofMode,
   onStartTaskTimer,
+  onSaveReflection,
   onToggleHabitToday,
 }) => {
   const todayStr = toDateKey(new Date());
@@ -78,7 +82,7 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
     .sort((a, b) => a.sortOrder - b.sortOrder);
 
   const overdueTasks = bundle.tasks.filter(
-    (t) => (t.state === 'overdue' || (t.scheduledDate < todayStr && t.state !== 'completed'))
+    (t) => t.state === 'overdue' || (t.scheduledDate < todayStr && t.state !== 'completed')
   );
 
   const upcomingTasks = bundle.tasks
@@ -87,12 +91,12 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
 
   const todayStudyMins = Math.round(
     bundle.studySessions
-      .filter((s) => s.date === todayStr)
+      .filter((s) => s.date === todayStr && s.sessionStatus !== 'cancelled')
       .reduce((acc, s) => acc + s.durationSeconds, 0) / 60
   );
   const todayExerciseMins = Math.round(
     bundle.exerciseSessions
-      .filter((e) => e.date === todayStr)
+      .filter((e) => e.date === todayStr && e.sessionStatus !== 'cancelled')
       .reduce((acc, e) => acc + e.durationSeconds, 0) / 60
   );
 
@@ -116,8 +120,10 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
   );
 
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [reflectionMap, setReflectionMap] = useState<Record<string, string>>({});
 
   const timerElapsed = activeTimer ? calculateTimerElapsedSeconds(activeTimer, nowMs) : 0;
+  const timerPaused = activeTimer ? calculateTimerPausedSeconds(activeTimer, nowMs) : 0;
   const timerRemaining = activeTimer
     ? Math.max(0, activeTimer.targetSeconds - timerElapsed)
     : 0;
@@ -280,7 +286,9 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
         <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#131519] p-5 flex flex-col justify-between">
             <div>
-              <div className="text-xs text-zinc-500 dark:text-zinc-400">Active Timer</div>
+              <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                {activeTimer ? `${activeTimer.kind.toUpperCase()} Timer (${activeTimer.status})` : 'Active Timer'}
+              </div>
               {activeTimer ? (
                 <>
                   <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-zinc-900 dark:text-zinc-50">
@@ -288,6 +296,7 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
                   </div>
                   <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400 truncate">
                     {activeTimer.taskTitle || activeTimer.subjectName || activeTimer.exerciseCategory}
+                    {timerPaused > 0 ? ` · Paused ${formatClockSeconds(timerPaused)}` : ''}
                   </p>
                 </>
               ) : (
@@ -303,7 +312,15 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onNavigate(activeTimer?.kind === 'exercise' ? 'exercise' : 'study')}
+              onClick={() =>
+                onNavigate(
+                  activeTimer?.kind === 'exercise'
+                    ? 'exercise'
+                    : activeTimer?.kind === 'pomodoro'
+                      ? 'focus-lock'
+                      : 'study'
+                )
+              }
               className="mt-4 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             >
               <Clock className="h-3.5 w-3.5" />
@@ -390,8 +407,15 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
             <div className="divide-y divide-zinc-200 dark:divide-zinc-800/80">
               {todaysTasks.map((task, idx) => {
                 const isDone = task.state === 'completed';
-                const proofCount = bundle.evidence.filter((e) => e.taskId === task.id).length;
+                const evalResult = evaluateTaskVerification(
+                  task,
+                  bundle.studySessions,
+                  bundle.exerciseSessions,
+                  bundle.evidence,
+                  bundle.focusSessions
+                );
                 const isExpanded = expandedTaskId === task.id;
+                const draftReflection = reflectionMap[task.id] ?? task.reflectionText ?? '';
 
                 return (
                   <div key={task.id} className="py-3.5 first:pt-4 last:pb-1">
@@ -423,7 +447,7 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
                             {task.title}
                           </button>
                           <div className="flex items-center gap-1">
-                            {!isDone && task.requiresTimer && (
+                            {!isDone && evalResult.needsTimer && (
                               <button
                                 type="button"
                                 onClick={() => onStartTaskTimer(task)}
@@ -431,10 +455,10 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
                                 className="min-h-[32px] inline-flex items-center gap-1 rounded-lg bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:opacity-90 whitespace-nowrap"
                               >
                                 <Play className="h-3 w-3" />
-                                Timer ({task.requiredTimerMinutes}m)
+                                Timer ({Math.round(evalResult.timerTargetSeconds / 60)}m)
                               </button>
                             )}
-                            {!isDone && task.requiresPhoto && (
+                            {!isDone && evalResult.needsEvidence && (
                               <button
                                 type="button"
                                 onClick={() => onOpenProofMode(task)}
@@ -442,7 +466,7 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
                                 className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-zinc-200 dark:border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 whitespace-nowrap"
                               >
                                 <Camera className="h-3 w-3" />
-                                Proof ({proofCount})
+                                Proof ({evalResult.evidenceCount})
                               </button>
                             )}
                             <button
@@ -507,27 +531,50 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
                           <span className="font-mono">{task.estimatedMinutes}m</span>
                           <span aria-hidden="true">·</span>
                           <span>{task.isRequired ? 'Required' : 'Optional'}</span>
-                          {task.verificationType !== 'manual' && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>
-                                {task.verificationType === 'photo'
-                                  ? 'Photo Proof'
-                                  : task.verificationType === 'screenshot'
-                                    ? 'Screenshot Proof'
-                                    : task.verificationType === 'study_timer'
-                                      ? 'Study Timer'
-                                      : task.verificationType === 'exercise_timer'
-                                        ? 'Exercise Timer'
-                                        : 'Reflection'}
-                              </span>
-                            </>
-                          )}
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={
+                              evalResult.status === 'completed' ||
+                              evalResult.status === 'requirements_satisfied'
+                                ? 'text-emerald-500 font-medium'
+                                : evalResult.status === 'evidence_submitted'
+                                  ? 'text-indigo-500 font-medium'
+                                  : ''
+                            }
+                          >
+                            {evalResult.statusLabel}
+                          </span>
                         </div>
 
                         {isExpanded && (
-                          <div className="mt-3 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 p-3 text-xs text-zinc-600 dark:text-zinc-300 space-y-2">
+                          <div className="mt-3 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 p-3 text-xs text-zinc-600 dark:text-zinc-300 space-y-2.5">
                             {task.description && <p>{task.description}</p>}
+                            {evalResult.missingRequirements.length > 0 && (
+                              <p className="text-amber-600 dark:text-amber-400">
+                                Remaining: {evalResult.missingRequirements.join(' · ')}
+                              </p>
+                            )}
+                            {evalResult.needsReflection && (
+                              <div className="flex flex-col sm:flex-row gap-2">
+                                <input
+                                  type="text"
+                                  value={draftReflection}
+                                  onChange={(e) =>
+                                    setReflectionMap((m) => ({ ...m, [task.id]: e.target.value }))
+                                  }
+                                  placeholder="Write completion reflection..."
+                                  className="flex-1 min-h-[34px] rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={draftReflection.trim().length < 3}
+                                  onClick={() => onSaveReflection(task.id, draftReflection.trim())}
+                                  className="min-h-[34px] rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-white disabled:opacity-50"
+                                >
+                                  Save Reflection
+                                </button>
+                              </div>
+                            )}
                             <div className="flex flex-wrap items-center gap-3 pt-1">
                               <button
                                 type="button"

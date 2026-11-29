@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type {
+  ActiveTimerState,
+  CalendarEvent,
   Challenge,
   DashboardBundle,
   DistractionEntry,
@@ -14,6 +16,7 @@ import type {
   Habit,
   HabitLog,
   HomeworkItem,
+  JournalEntry,
   LifeEntry,
   PersonalGoal,
   StudyChapter,
@@ -21,10 +24,11 @@ import type {
   StudySubject,
   StudyTopic,
   Task,
+  TaskSubtask,
   UserSettings,
   WeeklyGoal,
 } from '../types/focuslock.ts';
-import { addDays, toDateKey } from '../utils/logic.ts';
+import { addDays, evaluateTaskVerification, toDateKey } from '../utils/logic.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 if (!fs.existsSync(DATA_DIR)) {
@@ -307,7 +311,80 @@ db.exec(`
     response_text TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS active_timers (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    current_task_id TEXT,
+    timer_type TEXT NOT NULL,
+    start_timestamp INTEGER NOT NULL,
+    paused_timestamp INTEGER,
+    accumulated_active_duration INTEGER NOT NULL DEFAULT 0,
+    accumulated_paused_duration INTEGER NOT NULL DEFAULT 0,
+    target_duration INTEGER NOT NULL DEFAULT 1500,
+    current_status TEXT NOT NULL DEFAULT 'running',
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS journal_entries (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    date TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    mood TEXT NOT NULL DEFAULT 'focused',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS calendar_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    date TEXT NOT NULL,
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Personal',
+    recurring TEXT NOT NULL DEFAULT 'none',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
 `);
+
+function ensureColumn(table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+ensureColumn('tasks', 'requires_screenshot', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('tasks', 'requires_reflection', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('tasks', 'subtasks_json', "TEXT NOT NULL DEFAULT '[]'");
+ensureColumn('study_sessions', 'topic_id', 'TEXT');
+ensureColumn('study_sessions', 'topic_title', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('study_sessions', 'paused_duration_seconds', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('study_sessions', 'session_status', "TEXT NOT NULL DEFAULT 'completed'");
+ensureColumn('exercise_sessions', 'task_id', 'TEXT');
+ensureColumn('exercise_sessions', 'task_title', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('exercise_sessions', 'paused_duration_seconds', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('exercise_sessions', 'session_status', "TEXT NOT NULL DEFAULT 'completed'");
+ensureColumn('focus_sessions', 'task_id', 'TEXT');
+ensureColumn('focus_sessions', 'paused_duration_seconds', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('evidence_files', 'upload_status', "TEXT NOT NULL DEFAULT 'uploaded'");
+ensureColumn('habits', 'description', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('habits', 'start_date', 'TEXT');
+ensureColumn('habits', 'end_date', 'TEXT');
+ensureColumn('habits', 'reminder_time', 'TEXT');
+ensureColumn('distraction_entries', 'category', "TEXT NOT NULL DEFAULT 'Social Media'");
+ensureColumn('distraction_entries', 'notes', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('user_settings', 'profile_picture_url', 'TEXT');
+ensureColumn('user_settings', 'timezone', "TEXT NOT NULL DEFAULT 'UTC'");
+ensureColumn('user_settings', 'weekly_study_target_hours', 'REAL NOT NULL DEFAULT 15');
+ensureColumn('user_settings', 'weekly_exercise_target_hours', 'REAL NOT NULL DEFAULT 4.5');
+ensureColumn('user_settings', 'quiet_hours_start', "TEXT NOT NULL DEFAULT '22:30'");
+ensureColumn('user_settings', 'quiet_hours_end', "TEXT NOT NULL DEFAULT '07:00'");
 
 export const DEFAULT_DEMO_USER_ID = 'demo-workspace';
 
@@ -812,17 +889,79 @@ export function seedWorkspaceForUser(
 
   // Distraction Tracker entries (manual/companion-reported stats)
   const distractions = [
-    { app: 'YouTube', mins: 28, limit: 30, int: 1 },
-    { app: 'Instagram', mins: 14, limit: 15, int: 2 },
-    { app: 'Reddit', mins: 18, limit: 20, int: 1 },
-    { app: 'TikTok', mins: 0, limit: 10, int: 0 },
+    { app: 'YouTube', cat: 'Video & Streaming', mins: 28, limit: 30, int: 1 },
+    { app: 'Instagram', cat: 'Social Media', mins: 14, limit: 15, int: 2 },
+    { app: 'Reddit', cat: 'Forums & News', mins: 18, limit: 20, int: 1 },
+    { app: 'TikTok', cat: 'Social Media', mins: 0, limit: 10, int: 0 },
   ];
   distractions.forEach((d, idx) => {
     db.prepare(
-      `INSERT OR IGNORE INTO distraction_entries (id, user_id, app_name, date, minutes_spent, daily_limit_minutes, focus_interruptions)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(`de-${idx + 1}`, userId, d.app, todayStr, d.mins, d.limit, d.int);
+      `INSERT OR IGNORE INTO distraction_entries (id, user_id, app_name, category, notes, date, minutes_spent, daily_limit_minutes, focus_interruptions)
+       VALUES (?, ?, ?, ?, '', ?, ?, ?, ?)`
+    ).run(`de-${idx + 1}`, userId, d.app, d.cat, todayStr, d.mins, d.limit, d.int);
   });
+
+  // Private Journal demo seeds
+  db.prepare(
+    `INSERT OR IGNORE INTO journal_entries (id, user_id, title, date, content, mood, tags_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    'je-1',
+    userId,
+    'Morning Focus Protocol Check-In',
+    todayStr,
+    'Locked social media until evening conditioning and ODE practice set finished. Zero interruptions during first 50m Laplace transform block.',
+    'focused',
+    JSON.stringify(['deep-work', 'calculus', 'routine']),
+    nowIso,
+    nowIso
+  );
+  db.prepare(
+    `INSERT OR IGNORE INTO journal_entries (id, user_id, title, date, content, mood, tags_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    'je-2',
+    userId,
+    'Weekly Energy & Recovery Observation',
+    addDays(todayStr, -1),
+    'Zone-2 aerobic sessions improved evening sleep quality and kept mental stamina steady for afternoon graph algorithm labs.',
+    'energized',
+    JSON.stringify(['fitness', 'recovery']),
+    nowIso,
+    nowIso
+  );
+
+  // Personal Calendar Events demo seeds
+  db.prepare(
+    `INSERT OR IGNORE INTO calendar_events (id, user_id, title, date, start_time, end_time, category, recurring, notes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    'ce-1',
+    userId,
+    'Applied Calculus Office Hours',
+    todayStr,
+    '14:00',
+    '15:00',
+    'Academic',
+    'weekly',
+    'Bring Laplace transform boundary questions.',
+    nowIso
+  );
+  db.prepare(
+    `INSERT OR IGNORE INTO calendar_events (id, user_id, title, date, start_time, end_time, category, recurring, notes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    'ce-2',
+    userId,
+    'Algorithms Study Group Check-in',
+    addDays(todayStr, 1),
+    '16:00',
+    '17:00',
+    'Study Group',
+    'none',
+    'Compare DP memoization benchmarks.',
+    nowIso
+  );
 }
 
 export function getDashboardBundle(userId: string): DashboardBundle {
@@ -842,14 +981,20 @@ export function getDashboardBundle(userId: string): DashboardBundle {
     userId,
     displayName: String(settingsRow?.display_name ?? userRow.display_name),
     email: String(settingsRow?.email ?? userRow.email),
+    profilePictureUrl: settingsRow?.profile_picture_url ? String(settingsRow.profile_picture_url) : null,
+    timezone: String(settingsRow?.timezone ?? 'UTC'),
     theme: (settingsRow?.theme === 'light' ? 'light' : 'dark'),
     accentColor: String(settingsRow?.accent_color ?? '#3B82F6'),
     firstDayOfWeek: settingsRow?.first_day_of_week === 'sunday' ? 'sunday' : 'monday',
     defaultStudyMinutes: Number(settingsRow?.default_study_minutes ?? 30),
     defaultPomodoroFocus: Number(settingsRow?.default_pomodoro_focus ?? 25),
     defaultPomodoroBreak: Number(settingsRow?.default_pomodoro_break ?? 5),
+    weeklyStudyTargetHours: Number(settingsRow?.weekly_study_target_hours ?? 15),
+    weeklyExerciseTargetHours: Number(settingsRow?.weekly_exercise_target_hours ?? 4.5),
     dailyAvailabilityStart: String(settingsRow?.daily_availability_start ?? '08:00'),
     dailyAvailabilityEnd: String(settingsRow?.daily_availability_end ?? '21:30'),
+    quietHoursStart: String(settingsRow?.quiet_hours_start ?? '22:30'),
+    quietHoursEnd: String(settingsRow?.quiet_hours_end ?? '07:00'),
     notifications: JSON.parse(String(settingsRow?.notifications_json ?? defaultNotificationsJson())),
   };
 
@@ -857,35 +1002,48 @@ export function getDashboardBundle(userId: string): DashboardBundle {
     .prepare('SELECT * FROM tasks WHERE user_id = ? ORDER BY sort_order ASC, created_at DESC')
     .all(userId) as Array<Record<string, unknown>>;
 
-  const tasks: Task[] = taskRows.map((r) => ({
-    id: String(r.id),
-    userId: String(r.user_id),
-    title: String(r.title),
-    description: String(r.description ?? ''),
-    category: String(r.category),
-    priority: r.priority as Task['priority'],
-    deadline: r.deadline ? String(r.deadline) : null,
-    scheduledDate: String(r.scheduled_date),
-    startTime: r.start_time ? String(r.start_time) : null,
-    estimatedMinutes: Number(r.estimated_minutes),
-    recurrence: r.recurrence as Task['recurrence'],
-    notes: String(r.notes ?? ''),
-    verificationType: r.verification_type as Task['verificationType'],
-    requiresPhoto: Boolean(r.requires_photo),
-    requiresTimer: Boolean(r.requires_timer),
-    requiredTimerMinutes: Number(r.required_timer_minutes ?? 0),
-    isRequired: Boolean(r.is_required),
-    requireForFocusUnlock: Boolean(r.require_for_focus_unlock),
-    state: r.state as Task['state'],
-    weight: Number(r.weight ?? 1),
-    sortOrder: Number(r.sort_order ?? 0),
-    subjectId: r.subject_id ? String(r.subject_id) : null,
-    chapterId: r.chapter_id ? String(r.chapter_id) : null,
-    reflectionText: String(r.reflection_text ?? ''),
-    completedAt: r.completed_at ? String(r.completed_at) : null,
-    createdAt: String(r.created_at),
-    updatedAt: String(r.updated_at),
-  }));
+  const rawTasks: Task[] = taskRows.map((r) => {
+    let subtasks: TaskSubtask[] = [];
+    try {
+      const parsed = JSON.parse(String(r.subtasks_json ?? '[]'));
+      if (Array.isArray(parsed)) subtasks = parsed;
+    } catch {
+      subtasks = [];
+    }
+    return {
+      id: String(r.id),
+      userId: String(r.user_id),
+      title: String(r.title),
+      description: String(r.description ?? ''),
+      category: String(r.category),
+      priority: r.priority as Task['priority'],
+      deadline: r.deadline ? String(r.deadline) : null,
+      scheduledDate: String(r.scheduled_date),
+      startTime: r.start_time ? String(r.start_time) : null,
+      estimatedMinutes: Number(r.estimated_minutes),
+      recurrence: r.recurrence as Task['recurrence'],
+      notes: String(r.notes ?? ''),
+      subtasks,
+      verificationType: r.verification_type as Task['verificationType'],
+      requiresPhoto: Boolean(r.requires_photo),
+      requiresScreenshot: Boolean(r.requires_screenshot),
+      requiresTimer: Boolean(r.requires_timer),
+      requiredTimerMinutes: Number(r.required_timer_minutes ?? 0),
+      requiresReflection: Boolean(r.requires_reflection),
+      verificationStatus: 'not_started',
+      isRequired: Boolean(r.is_required),
+      requireForFocusUnlock: Boolean(r.require_for_focus_unlock),
+      state: r.state as Task['state'],
+      weight: Number(r.weight ?? 1),
+      sortOrder: Number(r.sort_order ?? 0),
+      subjectId: r.subject_id ? String(r.subject_id) : null,
+      chapterId: r.chapter_id ? String(r.chapter_id) : null,
+      reflectionText: String(r.reflection_text ?? ''),
+      completedAt: r.completed_at ? String(r.completed_at) : null,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    };
+  });
 
   const subjectRows = db
     .prepare('SELECT * FROM study_subjects WHERE user_id = ?')
@@ -963,9 +1121,13 @@ export function getDashboardBundle(userId: string): DashboardBundle {
     subjectName: String(r.subject_name ?? ''),
     chapterId: r.chapter_id ? String(r.chapter_id) : null,
     chapterTitle: String(r.chapter_title ?? ''),
+    topicId: r.topic_id ? String(r.topic_id) : null,
+    topicTitle: String(r.topic_title ?? ''),
     taskId: r.task_id ? String(r.task_id) : null,
     taskTitle: String(r.task_title ?? ''),
     durationSeconds: Number(r.duration_seconds),
+    pausedDurationSeconds: Number(r.paused_duration_seconds ?? 0),
+    sessionStatus: (r.session_status === 'cancelled' ? 'cancelled' : 'completed'),
     date: String(r.date),
     startedAt: String(r.started_at),
     endedAt: String(r.ended_at),
@@ -981,8 +1143,12 @@ export function getDashboardBundle(userId: string): DashboardBundle {
   ).map((r) => ({
     id: String(r.id),
     userId: String(r.user_id),
+    taskId: r.task_id ? String(r.task_id) : null,
+    taskTitle: String(r.task_title ?? ''),
     category: String(r.category),
     durationSeconds: Number(r.duration_seconds),
+    pausedDurationSeconds: Number(r.paused_duration_seconds ?? 0),
+    sessionStatus: (r.session_status === 'cancelled' ? 'cancelled' : 'completed'),
     date: String(r.date),
     startedAt: String(r.started_at),
     endedAt: String(r.ended_at),
@@ -996,10 +1162,12 @@ export function getDashboardBundle(userId: string): DashboardBundle {
   ).map((r) => ({
     id: String(r.id),
     userId: String(r.user_id),
+    taskId: r.task_id ? String(r.task_id) : null,
     mode: r.mode as FocusSession['mode'],
     focusMinutes: Number(r.focus_minutes),
     breakMinutes: Number(r.break_minutes),
     actualFocusSeconds: Number(r.actual_focus_seconds),
+    pausedDurationSeconds: Number(r.paused_duration_seconds ?? 0),
     date: String(r.date),
     startedAt: String(r.started_at),
     endedAt: String(r.ended_at),
@@ -1013,11 +1181,15 @@ export function getDashboardBundle(userId: string): DashboardBundle {
     id: String(r.id),
     userId: String(r.user_id),
     name: String(r.name),
+    description: String(r.description ?? ''),
     category: String(r.category),
     recurrence: r.recurrence as Habit['recurrence'],
     weekdays: JSON.parse(String(r.weekdays_json ?? '[0,1,2,3,4,5,6]')),
     verificationType: r.verification_type as Habit['verificationType'],
     targetPerWeek: Number(r.target_per_week ?? 7),
+    startDate: r.start_date ? String(r.start_date) : null,
+    endDate: r.end_date ? String(r.end_date) : null,
+    reminderTime: r.reminder_time ? String(r.reminder_time) : null,
     createdAt: String(r.created_at),
   }));
 
@@ -1093,8 +1265,20 @@ export function getDashboardBundle(userId: string): DashboardBundle {
     mimeType: String(r.mime_type),
     fileName: String(r.file_name),
     kind: r.kind as EvidenceFile['kind'],
+    uploadStatus: r.upload_status === 'failed' ? 'failed' : 'uploaded',
     aiAnalysis: r.ai_analysis ? String(r.ai_analysis) : null,
     createdAt: String(r.created_at),
+  }));
+
+  const tasks: Task[] = rawTasks.map((t) => ({
+    ...t,
+    verificationStatus: evaluateTaskVerification(
+      t,
+      studySessions,
+      exerciseSessions,
+      evidence,
+      focusSessions
+    ).status,
   }));
 
   const flRow = db
@@ -1122,11 +1306,63 @@ export function getDashboardBundle(userId: string): DashboardBundle {
     id: String(r.id),
     userId: String(r.user_id),
     appName: String(r.app_name),
+    category: String(r.category ?? 'Social Media'),
+    notes: String(r.notes ?? ''),
     date: String(r.date),
     minutesSpent: Number(r.minutes_spent),
     dailyLimitMinutes: Number(r.daily_limit_minutes),
     focusInterruptions: Number(r.focus_interruptions),
   }));
+
+  const journalEntries: JournalEntry[] = (
+    db.prepare('SELECT * FROM journal_entries WHERE user_id = ? ORDER BY date DESC, updated_at DESC').all(userId) as Array<Record<string, unknown>>
+  ).map((r) => {
+    let tags: string[] = [];
+    try {
+      const parsed = JSON.parse(String(r.tags_json ?? '[]'));
+      if (Array.isArray(parsed)) tags = parsed.map(String);
+    } catch {
+      tags = [];
+    }
+    return {
+      id: String(r.id),
+      userId: String(r.user_id),
+      title: String(r.title),
+      date: String(r.date),
+      content: String(r.content ?? ''),
+      mood: (r.mood as JournalEntry['mood']) || 'focused',
+      tags,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    };
+  });
+
+  const calendarEvents: CalendarEvent[] = (
+    db.prepare('SELECT * FROM calendar_events WHERE user_id = ? ORDER BY date ASC, start_time ASC').all(userId) as Array<Record<string, unknown>>
+  ).map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    title: String(r.title),
+    date: String(r.date),
+    startTime: String(r.start_time),
+    endTime: String(r.end_time),
+    category: String(r.category ?? 'Personal'),
+    recurring: (r.recurring as CalendarEvent['recurring']) || 'none',
+    notes: String(r.notes ?? ''),
+    createdAt: String(r.created_at),
+  }));
+
+  const timerRow = db
+    .prepare('SELECT payload_json FROM active_timers WHERE user_id = ?')
+    .get(userId) as { payload_json?: string } | undefined;
+  let activeTimer: ActiveTimerState | null = null;
+  if (timerRow?.payload_json) {
+    try {
+      activeTimer = JSON.parse(timerRow.payload_json) as ActiveTimerState;
+    } catch {
+      activeTimer = null;
+    }
+  }
 
   return {
     user: {
@@ -1148,9 +1384,12 @@ export function getDashboardBundle(userId: string): DashboardBundle {
     goals,
     challenges,
     lifeEntries,
+    journalEntries,
+    calendarEvents,
     evidence,
     focusLock,
     distractions,
     settings,
+    activeTimer,
   };
 }

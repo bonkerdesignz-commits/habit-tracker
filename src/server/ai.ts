@@ -127,18 +127,24 @@ function buildUserContextSnapshot(userId: string): string {
 export async function runFocusAiChat(
   userId: string,
   message: string,
-  fastMode = false
+  fastMode = false,
+  includeContext = true
 ): Promise<{ reply: string; modelUsed: string }> {
   const ai = getClient();
-  const contextJson = buildUserContextSnapshot(userId);
+  const contextJson = includeContext ? buildUserContextSnapshot(userId) : null;
   const model = fastMode ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+
+  const promptContent = contextJson
+    ? `User database snapshot (authoritative facts only):\n${contextJson}\n\nUser question:\n${message}`
+    : `User question (workspace context sharing disabled by user):\n${message}`;
 
   const response = await ai.models.generateContent({
     model,
-    contents: `User database snapshot (authoritative facts only):\n${contextJson}\n\nUser question:\n${message}`,
+    contents: promptContent,
     config: {
-      systemInstruction:
-        'You are FOCUS AI, the personal productivity assistant inside FOCUSLOCK. Ground every answer strictly in the provided JSON snapshot of the user database. Never invent statistics, hours, tasks, or streaks that are not in the snapshot. Keep answers clear, concise, actionable, and honest.',
+      systemInstruction: contextJson
+        ? 'You are FOCUS AI, the personal productivity assistant inside FOCUSLOCK. Ground every answer strictly in the provided JSON snapshot of the user database. Never invent statistics, hours, tasks, or streaks that are not in the snapshot. Keep answers clear, concise, actionable, and honest.'
+        : 'You are FOCUS AI, a personal productivity coach inside FOCUSLOCK. The user disabled workspace context sharing for this query, so answer using general productivity principles and state clearly if personal stats are needed.',
     },
   });
 
@@ -158,20 +164,23 @@ export async function runFocusAiChat(
 export async function generateAiDailyPlan(
   userId: string,
   availableHours: number,
-  focusGoal: string
+  focusGoal: string,
+  includeContext = true
 ): Promise<{
   summary: string;
   blocks: Array<{ startTime: string; endTime: string; title: string; category: string; rationale: string }>;
 }> {
   const ai = getClient();
-  const contextJson = buildUserContextSnapshot(userId);
+  const contextJson = includeContext ? buildUserContextSnapshot(userId) : null;
 
   const response = await ai.models.generateContent({
     model: 'gemini-4-hydrogen',
-    contents: `User database snapshot:\n${contextJson}\n\nUser available hours today: ${availableHours}\nPrimary goal: ${focusGoal || 'Complete required missions and advance study/exercise targets.'}`,
+    contents: contextJson
+      ? `User database snapshot:\n${contextJson}\n\nUser available hours today: ${availableHours}\nPrimary goal: ${focusGoal || 'Complete required missions and advance study/exercise targets.'}`
+      : `User available hours today: ${availableHours}\nPrimary goal: ${focusGoal || 'Structured study, exercise, and deep-work schedule.'}\nNote: Workspace database snapshot disabled by user preference.`,
     config: {
       systemInstruction:
-        'Create a realistic, non-overlapping daily plan based strictly on the user snapshot, available hours, breaks, study needs, and exercise targets. Include short breaks and never fabricate existing tasks.',
+        'Create a realistic, non-overlapping daily plan based strictly on the provided inputs, available hours, breaks, study needs, and exercise targets. Include short breaks and never fabricate existing tasks.',
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,

@@ -1,8 +1,18 @@
-import React, { useState } from 'react';
-import { Bell, Download, LogOut, Moon, Sun, Trash2, UserCheck } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Bell, Camera, Download, LogOut, Moon, Server, Share2, Sun, Trash2, UserCheck } from 'lucide-react';
 import type { DashboardBundle, UserSettings } from '../types/focuslock';
-import { apiRequest, type BundleResponse } from '../services/api';
+import {
+  apiRequest,
+  getRemoteServerUrl,
+  setRemoteServerUrl,
+} from '../services/api';
+import {
+  isNativeMobile,
+  requestMobileNotificationPermissions,
+  shareContentNative,
+} from '../services/nativeBridge';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 
 const ACCENT_SWATCHES = [
   { name: 'Cobalt', hex: '#3B82F6' },
@@ -43,6 +53,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [profileName, setProfileName] = useState(bundle.settings.displayName);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [notifStatusMsg, setNotifStatusMsg] = useState<string | null>(null);
+  const [remoteUrlInput, setRemoteUrlInput] = useState('');
+  const [remoteSavedMsg, setRemoteSavedMsg] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const nativeMobile = isNativeMobile();
+
+  useEffect(() => {
+    if (nativeMobile) {
+      getRemoteServerUrl().then((url) => {
+        if (url) setRemoteUrlInput(url);
+      });
+    }
+  }, [nativeMobile]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,9 +130,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const requestBrowserNotifications = async () => {
-    if (!('Notification' in window)) return;
-    await Notification.requestPermission();
+  const requestNotifications = async () => {
+    const res = await requestMobileNotificationPermissions();
+    setNotifStatusMsg(res.message);
+  };
+
+  const handleShareBackupSummary = async () => {
+    const studyHours = (
+      bundle.studySessions.reduce((sum, s) => sum + s.durationSeconds, 0) / 3600
+    ).toFixed(1);
+    const exerciseHours = (
+      bundle.exerciseSessions.reduce((sum, e) => sum + e.durationSeconds, 0) / 3600
+    ).toFixed(1);
+    const completedTasks = bundle.tasks.filter((t) => t.state === 'completed').length;
+    await shareContentNative(
+      'FOCUSLOCK Progress Summary',
+      `Completed Missions: ${completedTasks}/${bundle.tasks.length}\nTotal Study: ${studyHours}h\nTotal Exercise: ${exerciseHours}h\nHabits Tracked: ${bundle.habits.length}`
+    );
   };
 
   return (
@@ -153,7 +191,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
           </div>
 
-          {/* Profile Editing */}
+          {/* Profile Editing & Avatar */}
+          <div className="flex items-center gap-3">
+            {bundle.settings.profilePictureUrl ? (
+              <img
+                src={bundle.settings.profilePictureUrl}
+                alt={bundle.user.displayName}
+                className="h-12 w-12 rounded-full object-cover border border-zinc-200 dark:border-zinc-700 shrink-0"
+              />
+            ) : (
+              <div className="h-12 w-12 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center font-bold text-base shrink-0">
+                {(bundle.user.displayName || 'U').slice(0, 2).toUpperCase()}
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => avatarInputRef.current?.click()}
+                className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 px-3 text-xs font-medium"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                Upload Photo
+              </button>
+              {bundle.settings.profilePictureUrl && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ profilePictureUrl: null })}
+                  className="min-h-[34px] rounded-xl border border-zinc-200 dark:border-zinc-700 px-3 text-xs text-zinc-500 hover:text-red-500"
+                >
+                  Remove
+                </button>
+              )}
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  setAvatarError(null);
+                  if (!file) return;
+                  if (file.size > 1_200_000) {
+                    setAvatarError('Profile image must be under 1.2 MB.');
+                    return;
+                  }
+                  const reader = new FileReader();
+                  reader.onload = async () => {
+                    if (typeof reader.result === 'string') {
+                      await onUpdateSettings({ profilePictureUrl: reader.result });
+                    }
+                  };
+                  reader.readAsDataURL(file);
+                }}
+              />
+            </div>
+          </div>
+          {avatarError && <p className="text-xs text-red-500">{avatarError}</p>}
+
           <div className="flex gap-2">
             <input
               type="text"
@@ -170,6 +264,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Update Profile
             </button>
           </div>
+
+          <PWAInstallButton />
 
           {!isSignedInAccount && (
             <form onSubmit={handleAuthSubmit} className="pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
@@ -368,6 +464,75 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="mt-1 w-full min-h-[38px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-xs"
               />
             </div>
+            <div>
+              <label className="block text-xs text-zinc-500">Weekly Study Target (h)</label>
+              <input
+                type="number"
+                min={1}
+                max={80}
+                step={0.5}
+                value={bundle.settings.weeklyStudyTargetHours ?? 15}
+                onChange={(e) =>
+                  onUpdateSettings({ weeklyStudyTargetHours: Number(e.target.value) })
+                }
+                className="mt-1 w-full min-h-[38px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500">Weekly Exercise Target (h)</label>
+              <input
+                type="number"
+                min={0.5}
+                max={40}
+                step={0.5}
+                value={bundle.settings.weeklyExerciseTargetHours ?? 4.5}
+                onChange={(e) =>
+                  onUpdateSettings({ weeklyExerciseTargetHours: Number(e.target.value) })
+                }
+                className="mt-1 w-full min-h-[38px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500">Quiet Hours Start</label>
+              <input
+                type="time"
+                value={bundle.settings.quietHoursStart || '22:30'}
+                onChange={(e) =>
+                  onUpdateSettings({ quietHoursStart: e.target.value })
+                }
+                className="mt-1 w-full min-h-[38px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500">Quiet Hours End</label>
+              <input
+                type="time"
+                value={bundle.settings.quietHoursEnd || '07:00'}
+                onChange={(e) =>
+                  onUpdateSettings({ quietHoursEnd: e.target.value })
+                }
+                className="mt-1 w-full min-h-[38px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-xs"
+              />
+            </div>
+            <div className="col-span-2">
+              <label className="block text-xs text-zinc-500">Timezone</label>
+              <select
+                value={bundle.settings.timezone || 'UTC'}
+                onChange={(e) => onUpdateSettings({ timezone: e.target.value })}
+                aria-label="User Timezone"
+                className="mt-1 w-full min-h-[38px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-xs"
+              >
+                <option value="UTC">UTC</option>
+                <option value="America/New_York">America/New_York (EST/EDT)</option>
+                <option value="America/Chicago">America/Chicago (CST/CDT)</option>
+                <option value="America/Los_Angeles">America/Los_Angeles (PST/PDT)</option>
+                <option value="Europe/London">Europe/London (GMT/BST)</option>
+                <option value="Europe/Berlin">Europe/Berlin (CET)</option>
+                <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
+                <option value="Asia/Tokyo">Asia/Tokyo (JST)</option>
+                <option value="Australia/Sydney">Australia/Sydney (AEST)</option>
+              </select>
+            </div>
           </div>
 
           <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap gap-3">
@@ -381,6 +546,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={handleShareBackupSummary}
+              className="min-h-[40px] inline-flex items-center gap-2 rounded-xl border border-zinc-200 dark:border-zinc-700 px-4 text-xs font-medium"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              Share Summary
+            </button>
+            <button
+              type="button"
               onClick={() => setConfirmDeleteAccount(true)}
               className="min-h-[40px] inline-flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 text-xs font-medium text-red-600 dark:text-red-400"
             >
@@ -390,6 +563,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
       </div>
+
+      {nativeMobile && (
+        <section className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#131519] p-6 space-y-3">
+          <div className="flex items-center gap-2">
+            <Server className="h-4 w-4 text-[var(--accent)]" />
+            <h3 className="text-base font-semibold">Mobile Server Sync (Optional)</h3>
+          </div>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            By default, FOCUSLOCK runs independently offline using on-device storage. Enter your hosted FOCUSLOCK server URL below to sync SQLite accounts and enable server-side FOCUS AI.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="url"
+              placeholder="https://your-focuslock-server.example.com"
+              value={remoteUrlInput}
+              onChange={(e) => setRemoteUrlInput(e.target.value)}
+              aria-label="Remote Server URL"
+              className="flex-1 min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 text-xs"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                await setRemoteServerUrl(remoteUrlInput || null);
+                setRemoteSavedMsg(
+                  remoteUrlInput.trim()
+                    ? 'Remote server URL saved. Reload or tap Retry if syncing.'
+                    : 'Cleared remote URL — standalone on-device mode active.'
+                );
+              }}
+              className="min-h-[40px] rounded-xl bg-[var(--accent)] px-4 text-xs font-medium text-white"
+            >
+              Save Server URL
+            </button>
+          </div>
+          {remoteSavedMsg && (
+            <p className="text-xs text-emerald-500">{remoteSavedMsg}</p>
+          )}
+        </section>
+      )}
 
       {/* Notifications & Evidence Manager */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -401,12 +613,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={requestBrowserNotifications}
+              onClick={requestNotifications}
               className="text-xs font-medium text-[var(--accent)] hover:underline"
             >
-              Enable Browser Alerts
+              {nativeMobile ? 'Enable Push & Local Alerts' : 'Enable Browser Alerts'}
             </button>
           </div>
+          {notifStatusMsg && (
+            <p className="text-xs text-emerald-500">{notifStatusMsg}</p>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
             {(
